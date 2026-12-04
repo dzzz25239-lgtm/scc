@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "sculkvision",
+  "version": "${version}",
+  "name": "Sculk Vision",
+  "description": "Подсвечивает сквозь стены существ, которые издают звуки. Тихие и крадущиеся невидимы.",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["com.example.sculkvision.SculkVisionClient"]
+  },
+  "mixins": ["sculkvision.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.15.0",
+    "minecraft": "1.20.1",
+    "java": ">=17"
+  }
+} 
