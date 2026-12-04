@@ -13,7 +13,7 @@ import java.util.Map;
 
 public class SculkVisionClient implements ClientModInitializer {
     /** Сколько мс существо остается подсвеченным после последнего звука. */
-    public static final long GLOW_MS = 700;
+    public static final long GLOW_MS = 1500;
     /** Максимальная дистанция до игрока (в блоках). */
     public static final double RANGE = 40;
 
