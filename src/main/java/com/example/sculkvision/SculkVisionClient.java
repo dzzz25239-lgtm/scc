@@ -1,26 +1,56 @@
 package com.example.sculkvision;
 
+import com.example.sculkvision.mixin.GameRendererAccessor;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.util.InputUtil;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.mob.Monster;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.sound.SoundCategory;
+import net.minecraft.text.Text;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.math.Box;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.HashMap;
 import java.util.Map;
 
 public class SculkVisionClient implements ClientModInitializer {
-    /** Сколько мс существо остается подсвеченным после последнего звука. */
     public static final long GLOW_MS = 1500;
-    /** Максимальная дистанция до игрока (в блоках). */
     public static final double RANGE = 40;
+    private static final Identifier SHADER = new Identifier("shaders/post/sculkvision.json");
+
+    public static boolean active = false;
+    private static KeyBinding toggleKey;
 
     private static final Map<Integer, Long> LAST_SOUND = new HashMap<>();
 
     @Override
-    public void onInitializeClient() {}
+    public void onInitializeClient() {
+        toggleKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.sculkvision.toggle", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_V, "category.sculkvision"));
+        ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            while (toggleKey.wasPressed()) {
+                active = !active;
+                if (mc.gameRenderer != null) {
+                    if (active) {
+                        ((GameRendererAccessor) mc.gameRenderer).sculkvision$loadPostProcessor(SHADER);
+                    } else {
+                        mc.gameRenderer.disablePostProcessor();
+                    }
+                }
+                if (mc.player != null) {
+                    mc.player.sendMessage(Text.literal("Скалк зрение: " + (active ? "ВКЛ" : "ВЫКЛ")), true);
+                }
+            }
+        });
+    }
 
     public static void onSound(ClientWorld world, double x, double y, double z, SoundCategory cat) {
         if (cat != SoundCategory.PLAYERS && cat != SoundCategory.NEUTRAL && cat != SoundCategory.HOSTILE) return;
@@ -50,5 +80,16 @@ public class SculkVisionClient implements ClientModInitializer {
             return false;
         }
         return !e.isSneaking() && e.isAlive();
+    }
+
+    public static boolean hideEntity(Entity e) {
+        if (!active || !(e instanceof LivingEntity)) return false;
+        return e != MinecraftClient.getInstance().player;
+    }
+
+    public static int colorFor(Entity e) {
+        if (e instanceof PlayerEntity) return 0x40D0FF;
+        if (e instanceof Monster) return 0xFF4040;
+        return 0x60FF80;
     }
 } 
