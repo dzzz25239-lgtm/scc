@@ -134,6 +134,10 @@ public class SculkVisionClient implements ClientModInitializer {
         }
         mc.player.sendMessage(Text.literal("Эхолокация!"), true);
     } public static void onSound(ClientWorld world, double x, double y, double z, SoundCategory cat) {
+        if (cat == SoundCategory.BLOCKS) {
+            BlockActions.handle(world, x, y, z, LAST_SOUND);
+            return;
+        }
         if (cat != SoundCategory.PLAYERS && cat != SoundCategory.NEUTRAL && cat != SoundCategory.HOSTILE) return;
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc.player == null) return;
