@@ -16,4 +16,6 @@ public class EntityMixin {
             cir.setReturnValue(true);
         }
     }
-} 
+
+    @Inject(method = "isInvisible", at = @At("HEAD"), cancellable = true)
+    private void sculkvision$invisible(CallbackI 
