@@ -6,6 +6,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.sound.PositionedSoundInstance;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.entity.Entity;
@@ -13,6 +14,7 @@ import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.mob.Monster;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.sound.SoundCategory;
+import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.Box;
@@ -24,17 +26,28 @@ import java.util.Map;
 public class SculkVisionClient implements ClientModInitializer {
     public static final long GLOW_MS = 1500;
     public static final double RANGE = 40;
+
+    public static final long ECHO_MS = 4000;
+    public static final long COOLDOWN_MS = 10000;
+    public static final double ECHO_RANGE = 32;
+
     private static final Identifier SHADER = new Identifier("shaders/post/sculkvision.json");
 
     public static boolean active = false;
     private static KeyBinding toggleKey;
+    private static KeyBinding echoKey;
+    private static long echoReadyAt = 0;
 
     private static final Map<Integer, Long> LAST_SOUND = new HashMap<>();
+    private static final Map<Integer, Long> ECHO = new HashMap<>();
 
     @Override
     public void onInitializeClient() {
         toggleKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.sculkvision.toggle", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_V, "category.sculkvision"));
+        echoKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.sculkvision.echo", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_R, "category.sculkvision"));
+
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             while (toggleKey.wasPressed()) {
                 active = !active;
@@ -49,7 +62,30 @@ public class SculkVisionClient implements ClientModInitializer {
                     mc.player.sendMessage(Text.literal("Скалк зрение: " + (active ? "ВКЛ" : "ВЫКЛ")), true);
                 }
             }
+            while (echoKey.wasPressed()) {
+                doEcho(mc);
+            }
         });
+    }
+
+    private static void doEcho(MinecraftClient mc) {
+        if (mc.player == null || mc.world == null) return;
+        long now = System.currentTimeMillis();
+        if (now < echoReadyAt) {
+            long left = (echoReadyAt - now + 999) / 1000;
+            mc.player.sendMessage(Text.literal("Эхолокация: перезарядка " + left + " с"), true);
+            return;
+        }
+        echoReadyAt = now + COOLDOWN_MS;
+        mc.getSoundManager().play(PositionedSoundInstance.master(SoundEvents.BLOCK_SCULK_SENSOR_CLICKING, 0.8f, 1.0f));
+
+        Box box = mc.player.getBoundingBox().expand(ECHO_RANGE);
+        for (LivingEntity e : mc.world.getEntitiesByClass(LivingEntity.class, box, en -> en != mc.player)) {
+            if (e.squaredDistanceTo(mc.player) <= ECHO_RANGE * ECHO_RANGE) {
+                ECHO.put(e.getId(), now);
+            }
+        }
+        mc.player.sendMessage(Text.literal("Эхолокация!"), true);
     }
 
     public static void onSound(ClientWorld world, double x, double y, double z, SoundCategory cat) {
@@ -73,13 +109,22 @@ public class SculkVisionClient implements ClientModInitializer {
     }
 
     public static boolean shouldGlow(Entity e) {
+        if (!e.isAlive()) return false;
+        long now = System.currentTimeMillis();
+
+        Long echo = ECHO.get(e.getId());
+        if (echo != null) {
+            if (now - echo <= ECHO_MS) return true;
+            ECHO.remove(e.getId());
+        }
+
         Long t = LAST_SOUND.get(e.getId());
         if (t == null) return false;
-        if (System.currentTimeMillis() - t > GLOW_MS) {
+        if (now - t > GLOW_MS) {
             LAST_SOUND.remove(e.getId());
             return false;
         }
-        return !e.isSneaking() && e.isAlive();
+        return !e.isSneaking();
     }
 
     public static boolean hideEntity(Entity e) {
