@@ -15,7 +15,19 @@ public class EntityMixin {
         if (self.getWorld().isClient && SculkVisionClient.shouldGlow(self)) {
             cir.setReturnValue(true);
         }
+    }     @Inject(method = "isInvisible", at = @At("HEAD"), cancellable = true)
+    private void sculkvision$invisible(CallbackInfoReturnable<Boolean> cir) {
+        Entity self = (Entity) (Object) this;
+        if (self.getWorld().isClient && SculkVisionClient.hideEntity(self)) {
+            cir.setReturnValue(true);
+        }
     }
 
-    @Inject(method = "isInvisible", at = @At("HEAD"), cancellable = true)
-    private void sculkvision$invisible(CallbackI 
+    @Inject(method = "getTeamColorValue", at = @At("HEAD"), cancellable = true)
+    private void sculkvision$color(CallbackInfoReturnable<Integer> cir) {
+        Entity self = (Entity) (Object) this;
+        if (self.getWorld().isClient && SculkVisionClient.shouldGlow(self)) {
+            cir.setReturnValue(SculkVisionClient.colorFor(self));
+        }
+    }
+}
