@@ -1,75 +1,50 @@
 #version 150
 
 uniform sampler2D DiffuseSampler;
-uniform sampler2D DiffuseDepthSampler;
 uniform vec2 InSize;
 
 in vec2 texCoord;
 out vec4 fragColor;
 
-// Настройки: меньше порог = больше линий
-const float DEPTH_THRESHOLD = 0.06;
-const float COLOR_THRESHOLD = 0.60;
-const float FADE_START = 6.0;
-const float FADE_END = 48.0;
+// Настройки: меньше LOW/HIGH = больше линий
+const float EDGE_LOW = 0.25;
+const float EDGE_HIGH = 0.70;
+const float FILL = 0.03;
 
-const float NEAR = 0.05;
-const float FAR = 512.0;
-
-float linearize(float d) {
-    return (2.0 * NEAR * FAR) / (FAR + NEAR - (d * 2.0 - 1.0) * (FAR - NEAR));
-}
-
-float inv(vec2 uv) {
-    return 1.0 / linearize(texture(DiffuseDepthSampler, uv).r);
-}
-
-float lum(vec2 uv) {
-    return dot(texture(DiffuseSampler, uv).rgb, vec3(0.299, 0.587, 0.114));
-}
-
-bool isMobColor(vec3 c) {
-    return distance(c, vec3(0.251, 0.816, 1.0)) < 0.15
-        || distance(c, vec3(1.0, 0.251, 0.251)) < 0.15
-        || distance(c, vec3(0.376, 1.0, 0.502)) < 0.15;
+vec3 tex(vec2 uv) {
+    return texture(DiffuseSampler, uv).rgb;
 }
 
 void main() {
     vec2 px = 1.0 / InSize;
-    vec3 base = texture(DiffuseSampler, texCoord).rgb;
+    vec3 base = tex(texCoord);
 
-    // контуры существ (цвета из мода) показываем всегда
-    if (isMobColor(base)) {
-        fragColor = vec4(base, 1.0);
+    // Контуры существ: почти чистый насыщенный цвет
+    float mx = max(base.r, max(base.g, base.b));
+    float mn = min(base.r, min(base.g, base.b));
+    float sat = (mx - mn) / max(mx, 0.001);
+    if (mx > 0.45 && sat > 0.55) {
+        fragColor = vec4(base / mx, 1.0);
         return;
     }
 
-    float dc = texture(DiffuseDepthSampler, texCoord).r;
-    if (dc > 0.99999) {
-        fragColor = vec4(0.0, 0.0, 0.0, 1.0);
-        return;
-    }
+    // Края мира по цвету (оператор Собеля)
+    vec3 tl = tex(texCoord + px * vec2(-1.0, -1.0));
+    vec3 t  = tex(texCoord + px * vec2( 0.0, -1.0));
+    vec3 tr = tex(texCoord + px * vec2( 1.0, -1.0));
+    vec3 l  = tex(texCoord + px * vec2(-1.0,  0.0));
+    vec3 r  = tex(texCoord + px * vec2( 1.0,  0.0));
+    vec3 bl = tex(texCoord + px * vec2(-1.0,  1.0));
+    vec3 b  = tex(texCoord + px * vec2( 0.0,  1.0));
+    vec3 br = tex(texCoord + px * vec2( 1.0,  1.0));
 
-    vec2 dx = vec2(px.x, 0.0);
-    vec2 dy = vec2(0.0, px.y);
+    vec3 gx = (tr + 2.0 * r + br) - (tl + 2.0 * l + bl);
+    vec3 gy = (bl + 2.0 * b + br) - (tl + 2.0 * t + tr);
+    float edge = sqrt(dot(gx, gx) + dot(gy, gy));
+    edge = smoothstep(EDGE_LOW, EDGE_HIGH, edge);
 
-    // края по глубине (вторая производная от 1/z: плоскости не светятся)
-    float ic = inv(texCoord);
-    float edgeD = (abs(inv(texCoord - dx) + inv(texCoord + dx) - 2.0 * ic)
-                 + abs(inv(texCoord - dy) + inv(texCoord + dy) - 2.0 * ic)) / ic;
+    vec3 col = base / max(mx, 0.15);
+    vec3 outCol = col * edge + base * FILL;
 
-    // края по яркости
-    float lc = lum(texCoord);
-    float edgeC = abs(lum(texCoord - dx) + lum(texCoord + dx) - 2.0 * lc)
-                + abs(lum(texCoord - dy) + lum(texCoord + dy) - 2.0 * lc);
-
-    float edge = max(step(DEPTH_THRESHOLD, edgeD), step(COLOR_THRESHOLD, edgeC));
-
-    // цвет линии: яркая версия цвета поверхности
-    vec3 col = base / max(max(base.r, base.g), max(base.b, 0.05));
-
-    float z = linearize(dc);
-    float fade = 1.0 - smoothstep(FADE_START, FADE_END, z);
-
-    fragColor = vec4(col * edge * fade, 1.0);
+    fragColor = vec4(outCol, 1.0);
 } 
