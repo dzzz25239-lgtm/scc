@@ -4,6 +4,7 @@ import com.example.sculkvision.mixin.GameRendererAccessor;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.sound.PositionedSoundInstance;
@@ -20,8 +21,13 @@ import net.minecraft.util.Identifier;
 import net.minecraft.util.math.Box;
 import org.lwjgl.glfw.GLFW;
 
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Properties;
 
 public class SculkVisionClient implements ClientModInitializer {
     public static final long GLOW_MS = 1500;
@@ -37,26 +43,32 @@ public class SculkVisionClient implements ClientModInitializer {
     private static KeyBinding toggleKey;
     private static KeyBinding echoKey;
     private static long echoReadyAt = 0;
+    private static Entity lastCamera = null;
 
     private static final Map<Integer, Long> LAST_SOUND = new HashMap<>();
     private static final Map<Integer, Long> ECHO = new HashMap<>();
 
     @Override
     public void onInitializeClient() {
+        loadConfig();
         toggleKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.sculkvision.toggle", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_V, "category.sculkvision"));
         echoKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.sculkvision.echo", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_R, "category.sculkvision"));
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            Entity cam = mc.getCameraEntity();
+            if (cam != lastCamera) {
+                lastCamera = cam;
+                if (active && cam != null) loadShader(mc);
+            }
             while (toggleKey.wasPressed()) {
                 active = !active;
-                if (mc.gameRenderer != null) {
-                    if (active) {
-                        ((GameRendererAccessor) mc.gameRenderer).sculkvision$loadPostProcessor(SHADER);
-                    } else {
-                        mc.gameRenderer.disablePostProcessor();
-                    }
+                saveConfig();
+                if (active) {
+                    loadShader(mc);
+                } else if (mc.gameRenderer != null) {
+                    mc.gameRenderer.disablePostProcessor();
                 }
                 if (mc.player != null) {
                     mc.player.sendMessage(Text.literal("Скалк зрение: " + (active ? "ВКЛ" : "ВЫКЛ")), true);
@@ -66,6 +78,41 @@ public class SculkVisionClient implements ClientModInitializer {
                 doEcho(mc);
             }
         });
+    }
+
+    private static void loadShader(MinecraftClient mc) {
+        if (mc.gameRenderer != null) {
+            ((GameRendererAccessor) mc.gameRenderer).sculkvision$loadPostProcessor(SHADER);
+        }
+    }
+
+    private static Path configPath() {
+        return FabricLoader.getInstance().getConfigDir().resolve("sculkvision.properties");
+    }
+
+    private static void loadConfig() {
+        try {
+            Path p = configPath();
+            if (Files.exists(p)) {
+                Properties pr = new Properties();
+                try (InputStream in = Files.newInputStream(p)) {
+                    pr.load(in);
+                }
+                active = Boolean.parseBoolean(pr.getProperty("shader", "false"));
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void saveConfig() {
+        try {
+            Properties pr = new Properties();
+            pr.setProperty("shader", String.valueOf(active));
+            try (OutputStream out = Files.newOutputStream(configPath())) {
+                pr.store(out, "Sculk Vision");
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private static void doEcho(MinecraftClient mc) {
@@ -86,9 +133,7 @@ public class SculkVisionClient implements ClientModInitializer {
             }
         }
         mc.player.sendMessage(Text.literal("Эхолокация!"), true);
-    }
-
-    public static void onSound(ClientWorld world, double x, double y, double z, SoundCategory cat) {
+    } public static void onSound(ClientWorld world, double x, double y, double z, SoundCategory cat) {
         if (cat != SoundCategory.PLAYERS && cat != SoundCategory.NEUTRAL && cat != SoundCategory.HOSTILE) return;
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc.player == null) return;
@@ -125,6 +170,11 @@ public class SculkVisionClient implements ClientModInitializer {
             return false;
         }
         return !e.isSneaking();
+    }
+
+    /** Показывать ли бирку: подсвеченные игроки и существа с именем. */
+    public static boolean showLabel(Entity e) {
+        return shouldGlow(e) && (e instanceof PlayerEntity || e.hasCustomName());
     }
 
     public static boolean hideEntity(Entity e) {
