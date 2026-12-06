@@ -7,6 +7,7 @@ import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.option.Perspective;
 import net.minecraft.client.sound.PositionedSoundInstance;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.client.world.ClientWorld;
@@ -21,6 +22,7 @@ import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.Box;
+import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 import org.lwjgl.glfw.GLFW;
 
@@ -53,13 +55,32 @@ public class SculkVisionClient implements ClientModInitializer {
     /** Через сколько миллисекунд в тени слепота снимается. */
     public static final long BLINDNESS_CLEAR_MS = 1500;
 
+    /** Сколько длится выход из тела. */
+    public static final long OUT_OF_BODY_MS = 20000;
+    /** Перезарядка способности (считается от момента активации). */
+    public static final long OUT_OF_BODY_COOLDOWN_MS = 30000;
+    /** Максимальное расстояние камеры от тела. */
+    public static final double OUT_OF_BODY_RANGE = 20.0;
+    /** Скорость полёта камеры, блоков за тик. */
+    public static final double OUT_OF_BODY_SPEED = 0.45;
+    /** Цвет подсветки тела. */
+    public static final int OUT_OF_BODY_COLOR = 0xA855F7;
+
     private static final Identifier SHADER = new Identifier("shaders/post/sculkvision.json");
 
     public static boolean active = false;
     private static KeyBinding toggleKey;
     private static KeyBinding echoKey;
+    private static KeyBinding bodyKey;
     private static long echoReadyAt = 0;
     private static Entity lastCamera = null;
+
+    private static boolean outOfBody = false;
+    private static Perspective savedPerspective = Perspective.FIRST_PERSON;
+    private static long outOfBodyEndsAt = 0;
+    private static long outOfBodyReadyAt = 0;
+    private static Vec3d freecamFrom = null;
+    private static Vec3d freecamTo = null;
 
     private static final Map<Integer, Long> LAST_SOUND = new HashMap<>();
     private static final Map<Integer, Long> ECHO = new HashMap<>();
@@ -78,6 +99,8 @@ public class SculkVisionClient implements ClientModInitializer {
                 "key.sculkvision.toggle", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_V, "category.sculkvision"));
         echoKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.sculkvision.echo", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_R, "category.sculkvision"));
+        bodyKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.sculkvision.body", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_G, "category.sculkvision"));
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             Entity cam = mc.getCameraEntity();
@@ -100,6 +123,10 @@ public class SculkVisionClient implements ClientModInitializer {
             while (echoKey.wasPressed()) {
                 doEcho(mc);
             }
+            while (bodyKey.wasPressed()) {
+                toggleOutOfBody(mc);
+            }
+            tickOutOfBody(mc);
             tickSunlight(mc);
         });
     }
@@ -186,6 +213,137 @@ public class SculkVisionClient implements ClientModInitializer {
         return timeOfDay < 12000L && mc.world.isSkyVisible(mc.player.getBlockPos());
     }
 
+    public static boolean isOutOfBody() {
+        return outOfBody;
+    }
+
+    /** Позиция свободной камеры для текущего кадра. */
+    public static Vec3d getFreecamPos(float tickDelta) {
+        if (!outOfBody || freecamFrom == null || freecamTo == null) {
+            return null;
+        }
+        return freecamFrom.lerp(freecamTo, tickDelta);
+    }
+
+    public static float getFreecamYaw() {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        return mc.player != null ? mc.player.getYaw() : 0.0f;
+    }
+
+    public static float getFreecamPitch() {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        return mc.player != null ? mc.player.getPitch() : 0.0f;
+    }
+
+    private static void toggleOutOfBody(MinecraftClient mc) {
+        if (mc.player == null || mc.world == null) {
+            return;
+        }
+        if (outOfBody) {
+            endOutOfBody(mc);
+            return;
+        }
+        if (mc.currentScreen != null || !mc.player.isAlive()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now < outOfBodyReadyAt) {
+            long left = (outOfBodyReadyAt - now + 999) / 1000;
+            mc.player.sendMessage(Text.literal("Выход из тела: перезарядка " + left + " с"), true);
+            return;
+        }
+        startOutOfBody(mc, now);
+    }
+
+    private static void startOutOfBody(MinecraftClient mc, long now) {
+        savedPerspective = mc.options.getPerspective();
+        mc.options.setPerspective(Perspective.THIRD_PERSON_BACK);
+
+        Vec3d eye = mc.player.getEyePos();
+        freecamFrom = eye;
+        freecamTo = eye;
+        outOfBody = true;
+        outOfBodyEndsAt = now + OUT_OF_BODY_MS;
+        // Кулдаун считается от активации: на 20 секунд формы и ещё 10 секунд ожидания.
+        outOfBodyReadyAt = now + OUT_OF_BODY_COOLDOWN_MS;
+
+        mc.player.setSprinting(false);
+        mc.player.sendMessage(Text.literal("Выход из тела: " + (OUT_OF_BODY_MS / 1000) + " с"), true);
+    }
+
+    private static void endOutOfBody(MinecraftClient mc) {
+        if (!outOfBody) {
+            return;
+        }
+        outOfBody = false;
+        freecamFrom = null;
+        freecamTo = null;
+        mc.options.setPerspective(savedPerspective);
+        if (mc.player != null) {
+            mc.player.sendMessage(Text.literal("Возвращение в тело"), true);
+        }
+    }
+
+    private static void tickOutOfBody(MinecraftClient mc) {
+        if (!outOfBody) {
+            return;
+        }
+        if (mc.player == null || mc.world == null || !mc.player.isAlive()) {
+            endOutOfBody(mc);
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now >= outOfBodyEndsAt) {
+            endOutOfBody(mc);
+            return;
+        }
+        if (freecamTo == null) {
+            freecamFrom = freecamTo = mc.player.getEyePos();
+        }
+        // Тело должно оставаться видимым, поэтому держим вид от третьего лица.
+        if (mc.options.getPerspective() != Perspective.THIRD_PERSON_BACK) {
+            mc.options.setPerspective(Perspective.THIRD_PERSON_BACK);
+        }
+
+        double forward = (mc.options.forwardKey.isPressed() ? 1.0 : 0.0)
+                - (mc.options.backKey.isPressed() ? 1.0 : 0.0);
+        double strafe = (mc.options.rightKey.isPressed() ? 1.0 : 0.0)
+                - (mc.options.leftKey.isPressed() ? 1.0 : 0.0);
+        double vertical = (mc.options.jumpKey.isPressed() ? 1.0 : 0.0)
+                - (mc.options.sneakKey.isPressed() ? 1.0 : 0.0);
+
+        Vec3d next = freecamTo;
+        if (forward != 0.0 || strafe != 0.0 || vertical != 0.0) {
+            double yaw = Math.toRadians(mc.player.getYaw());
+            Vec3d look = mc.player.getRotationVector();
+            double rightX = -Math.cos(yaw);
+            double rightZ = -Math.sin(yaw);
+            Vec3d motion = new Vec3d(
+                    look.x * forward + rightX * strafe,
+                    look.y * forward + vertical,
+                    look.z * forward + rightZ * strafe);
+            if (motion.lengthSquared() > 1.0) {
+                motion = motion.normalize();
+            }
+            Vec3d target = new Vec3d(
+                    freecamTo.x + motion.x * OUT_OF_BODY_SPEED,
+                    freecamTo.y + motion.y * OUT_OF_BODY_SPEED,
+                    freecamTo.z + motion.z * OUT_OF_BODY_SPEED);
+
+            Vec3d bodyCenter = mc.player.getBoundingBox().getCenter();
+            Vec3d offset = target.subtract(bodyCenter);
+            double maxDistanceSq = OUT_OF_BODY_RANGE * OUT_OF_BODY_RANGE;
+            if (offset.lengthSquared() > maxDistanceSq) {
+                target = bodyCenter.add(offset.normalize().multiply(OUT_OF_BODY_RANGE));
+            }
+            next = target;
+        }
+
+        // Сдвигаем окно интерполяции каждый тик, иначе камера будет дёргаться.
+        freecamFrom = freecamTo;
+        freecamTo = next;
+    }
+
     private static void loadShader(MinecraftClient mc) {
         if (mc.gameRenderer != null) {
             ((GameRendererAccessor) mc.gameRenderer).sculkvision$loadPostProcessor(SHADER);
@@ -264,6 +422,7 @@ public class SculkVisionClient implements ClientModInitializer {
     }
 
     public static boolean shouldGlow(Entity e) {
+        if (outOfBody && e == MinecraftClient.getInstance().player) return true;
         if (!e.isAlive()) return false;
         long now = System.currentTimeMillis();
 
@@ -293,6 +452,7 @@ public class SculkVisionClient implements ClientModInitializer {
     }
 
     public static int colorFor(Entity e) {
+        if (outOfBody && e == MinecraftClient.getInstance().player) return OUT_OF_BODY_COLOR;
         if (e instanceof PlayerEntity) return 0x40D0FF;
         if (e instanceof Monster) return 0xFF4040;
         return 0x60FF80;
