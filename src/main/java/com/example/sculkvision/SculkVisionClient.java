@@ -175,9 +175,15 @@ public class SculkVisionClient implements ClientModInitializer {
     }
 
     private static boolean isInDirectSunlight(MinecraftClient mc) {
-        return mc.world.getRegistryKey() == World.OVERWORLD
-                && mc.world.isDay()
-                && mc.world.isSkyVisible(mc.player.getBlockPos());
+        if (mc.world.getRegistryKey() != World.OVERWORLD) {
+            return false;
+        }
+        // Ночь и сумерки не считаются: лунный свет глаза не жжёт.
+        long timeOfDay = mc.world.getTimeOfDay() % 24000L;
+        if (timeOfDay < 0) {
+            timeOfDay += 24000L;
+        }
+        return timeOfDay < 12000L && mc.world.isSkyVisible(mc.player.getBlockPos());
     }
 
     private static void loadShader(MinecraftClient mc) {
