@@ -44,8 +44,14 @@ public class SculkVisionClient implements ClientModInitializer {
     public static final long SUN_EXPOSURE_MS = 10000;
     /** За сколько миллисекунд в тени глаза полностью восстанавливаются. */
     public static final long SUN_RECOVERY_MS = 2000;
-    /** Длительность локальной слепоты в тиках, пока игрок остаётся на солнце. */
-    public static final int SUN_BLINDNESS_TICKS = 30;
+    /**
+     * Длительность локальной слепоты в тиках. Берём с большим запасом, чтобы иконка
+     * эффекта не начинала мигать (ваниль мигает, когда осталось меньше 200 тиков).
+     * Пока игрок на солнце, эффект просто висит; в тени мы снимаем его сами.
+     */
+    public static final int SUN_BLINDNESS_TICKS = 20 * 60 * 10;
+    /** Через сколько миллисекунд в тени слепота снимается. */
+    public static final long BLINDNESS_CLEAR_MS = 1500;
 
     private static final Identifier SHADER = new Identifier("shaders/post/sculkvision.json");
 
@@ -61,6 +67,9 @@ public class SculkVisionClient implements ClientModInitializer {
     private static PlayerEntity sunPlayer = null;
     private static long sunExposureMs = 0;
     private static long lastSunTick = -1;
+    /** Эффект слепоты, который выдал именно мод (чтобы не трогать чужие эффекты). */
+    private static StatusEffectInstance sunBlindness = null;
+    private static long shadeSinceMs = -1;
 
     @Override
     public void onInitializeClient() {
@@ -103,6 +112,7 @@ public class SculkVisionClient implements ClientModInitializer {
     private static void tickSunlight(MinecraftClient mc) {
         if (!active || mc.player == null || mc.world == null
                 || !mc.player.isAlive() || mc.player.isSpectator()) {
+            clearSunBlindness(mc.player);
             sunPlayer = null;
             sunExposureMs = 0;
             lastSunTick = -1;
@@ -112,6 +122,8 @@ public class SculkVisionClient implements ClientModInitializer {
         long now = System.currentTimeMillis();
         if (sunPlayer != mc.player) {
             sunPlayer = mc.player;
+            sunBlindness = null;
+            shadeSinceMs = -1;
             sunExposureMs = 0;
             lastSunTick = now;
             return;
@@ -122,18 +134,44 @@ public class SculkVisionClient implements ClientModInitializer {
         boolean inSun = isInDirectSunlight(mc);
         if (inSun) {
             sunExposureMs = Math.min(SUN_EXPOSURE_MS, sunExposureMs + delta);
+            shadeSinceMs = -1;
         } else {
             long decay = delta * (SUN_EXPOSURE_MS / SUN_RECOVERY_MS);
             sunExposureMs = Math.max(0, sunExposureMs - decay);
         }
 
+        StatusEffectInstance current = mc.player.getStatusEffect(StatusEffects.BLINDNESS);
+        if (current != sunBlindness) {
+            // Эффект сняли или заменили (например, сервер) — больше не управляем им.
+            sunBlindness = null;
+            shadeSinceMs = -1;
+        }
+
         if (inSun && sunExposureMs >= SUN_EXPOSURE_MS) {
-            StatusEffectInstance current = mc.player.getStatusEffect(StatusEffects.BLINDNESS);
-            if (current == null || current.getDuration() <= 10) {
-                mc.player.addStatusEffect(new StatusEffectInstance(
-                        StatusEffects.BLINDNESS, SUN_BLINDNESS_TICKS, 0, false, false, true));
+            if (current == null) {
+                sunBlindness = new StatusEffectInstance(
+                        StatusEffects.BLINDNESS, SUN_BLINDNESS_TICKS, 0, false, false, true);
+                mc.player.addStatusEffect(sunBlindness);
+            }
+        } else if (!inSun && sunBlindness != null) {
+            if (shadeSinceMs < 0) {
+                shadeSinceMs = now;
+            } else if (now - shadeSinceMs >= BLINDNESS_CLEAR_MS) {
+                mc.player.removeStatusEffect(StatusEffects.BLINDNESS);
+                sunBlindness = null;
+                shadeSinceMs = -1;
             }
         }
+    }
+
+    /** Снять нашу слепоту (чужой эффект слепоты не трогаем). */
+    private static void clearSunBlindness(PlayerEntity player) {
+        if (sunBlindness != null && player != null
+                && player.getStatusEffect(StatusEffects.BLINDNESS) == sunBlindness) {
+            player.removeStatusEffect(StatusEffects.BLINDNESS);
+        }
+        sunBlindness = null;
+        shadeSinceMs = -1;
     }
 
     private static boolean isInDirectSunlight(MinecraftClient mc) {
