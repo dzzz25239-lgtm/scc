@@ -58,7 +58,7 @@ public class SculkVisionClient implements ClientModInitializer {
 
     /** Сколько длится выход из тела. */
     public static final long OUT_OF_BODY_MS = 20000;
-    /** Перезарядка способности (считается от момента активации). */
+    /** Перезарядка способности (считается от момента возвращения в тело). */
     public static final long OUT_OF_BODY_COOLDOWN_MS = 30000;
     /** Максимальное расстояние камеры от тела. */
     public static final double OUT_OF_BODY_RANGE = 20.0;
@@ -66,6 +66,12 @@ public class SculkVisionClient implements ClientModInitializer {
     public static final double OUT_OF_BODY_SPEED = 0.45;
     /** Цвет подсветки тела. */
     public static final int OUT_OF_BODY_COLOR = 0xA855F7;
+    /** Сколько длится «выталкивание» камеры из тела. */
+    public static final long OUT_OF_BODY_EJECT_MS = 600;
+    /** На сколько блоков камера выталкивается назад из тела. */
+    public static final double OUT_OF_BODY_EJECT_DISTANCE = 2.6;
+    /** На сколько блоков камера при этом приподнимается. */
+    public static final double OUT_OF_BODY_EJECT_RISE = 0.8;
 
     private static final Identifier SHADER = new Identifier("shaders/post/sculkvision.json");
 
@@ -83,6 +89,10 @@ public class SculkVisionClient implements ClientModInitializer {
     private static long outOfBodyReadyAt = 0;
     private static Vec3d freecamFrom = null;
     private static Vec3d freecamTo = null;
+    private static long ejectStartMs = 0;
+    private static long ejectUntilMs = 0;
+    private static Vec3d ejectFrom = null;
+    private static Vec3d ejectTo = null;
 
     // Углы камеры живут отдельно от тела: тело остаётся стоять как стояло.
     private static float cameraYaw = 0.0f;
@@ -307,7 +317,17 @@ public class SculkVisionClient implements ClientModInitializer {
         outOfBodyPlayer = mc.player;
         outOfBodyEndsAt = now + OUT_OF_BODY_MS;
 
+        // Камера стартует в глазах и за 0.6 с «выталкивается» назад из тела.
+        double yawRad = Math.toRadians(bodyYaw);
+        Vec3d backward = new Vec3d(Math.sin(yawRad), 0.0, -Math.cos(yawRad));
+        ejectFrom = eye;
+        ejectTo = eye.add(backward.multiply(OUT_OF_BODY_EJECT_DISTANCE))
+                .add(0.0, OUT_OF_BODY_EJECT_RISE, 0.0);
+        ejectStartMs = now;
+        ejectUntilMs = now + OUT_OF_BODY_EJECT_MS;
+
         mc.player.setSprinting(false);
+        playBodySound(mc, 0.8f);
         mc.player.sendMessage(Text.literal("Выход из тела: " + (OUT_OF_BODY_MS / 1000) + " с"), true);
     }
 
@@ -319,17 +339,27 @@ public class SculkVisionClient implements ClientModInitializer {
         outOfBodyPlayer = null;
         freecamFrom = null;
         freecamTo = null;
+        ejectUntilMs = 0;
+        ejectFrom = null;
+        ejectTo = null;
         // Перезарядка начинается с момента возвращения в тело.
         outOfBodyReadyAt = System.currentTimeMillis() + OUT_OF_BODY_COOLDOWN_MS;
         mc.options.setPerspective(savedPerspective);
+        playBodySound(mc, 1.2f);
         if (mc.player != null) {
-            // Возвращаемся в тело, глядя туда, куда смотрела свободная камера.
-            mc.player.setYaw(cameraYaw);
-            mc.player.setPitch(cameraPitch);
-            mc.player.prevYaw = cameraYaw;
-            mc.player.prevPitch = cameraPitch;
+            // Возвращаемся в тело, глядя туда же, куда смотрели при выходе.
+            mc.player.setYaw(bodyYaw);
+            mc.player.setPitch(bodyPitch);
+            mc.player.prevYaw = bodyYaw;
+            mc.player.prevPitch = bodyPitch;
             mc.player.sendMessage(Text.literal("Возвращение в тело"), true);
         }
+    }
+
+    /** Звук скалк-сенсора: используется при выходе и возврате. */
+    private static void playBodySound(MinecraftClient mc, float pitch) {
+        mc.getSoundManager().play(
+                PositionedSoundInstance.master(SoundEvents.BLOCK_SCULK_SENSOR_CLICKING, pitch, 1.0f));
     }
 
     private static void tickOutOfBody(MinecraftClient mc) {
@@ -352,6 +382,19 @@ public class SculkVisionClient implements ClientModInitializer {
         // Тело должно оставаться видимым, поэтому держим вид от третьего лица.
         if (mc.options.getPerspective() != Perspective.THIRD_PERSON_BACK) {
             mc.options.setPerspective(Perspective.THIRD_PERSON_BACK);
+        }
+
+        // Фаза выталкивания камеры из тела: управление временно игнорируется.
+        if (now < ejectUntilMs) {
+            float t = MathHelper.clamp((now - ejectStartMs) / (float) OUT_OF_BODY_EJECT_MS, 0.0f, 1.0f);
+            // Резкий старт и мягкое торможение — эффект «выталкивания».
+            float eased = 1.0f - (1.0f - t) * (1.0f - t);
+            freecamFrom = freecamTo;
+            freecamTo = ejectFrom.lerp(ejectTo, eased);
+            return;
+        }
+        if (ejectUntilMs != 0) {
+            ejectUntilMs = 0;
         }
 
         double forward = (mc.options.forwardKey.isPressed() ? 1.0 : 0.0)
