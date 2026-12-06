@@ -66,6 +66,8 @@ public class SculkVisionClient implements ClientModInitializer {
     public static final double OUT_OF_BODY_RANGE = 20.0;
     /** Скорость полёта камеры, блоков за тик. */
     public static final double OUT_OF_BODY_SPEED = 0.45;
+    /** Насколько резко камера набирает и сбрасывает скорость (0..1 за тик). */
+    public static final double OUT_OF_BODY_ACCEL = 0.45;
     /** Цвет подсветки тела. */
     public static final int OUT_OF_BODY_COLOR = 0xA855F7;
     /** Сколько длится «выталкивание» камеры из тела. */
@@ -99,6 +101,8 @@ public class SculkVisionClient implements ClientModInitializer {
     private static long outOfBodyReadyAt = 0;
     private static Vec3d freecamFrom = null;
     private static Vec3d freecamTo = null;
+    /** Текущая скорость камеры для плавного разгона/торможения. */
+    private static Vec3d freecamVel = Vec3d.ZERO;
     private static long ejectStartMs = 0;
     private static long ejectUntilMs = 0;
     private static Vec3d ejectFrom = null;
@@ -402,6 +406,7 @@ public class SculkVisionClient implements ClientModInitializer {
         Vec3d eye = mc.player.getEyePos();
         freecamFrom = eye;
         freecamTo = eye;
+        freecamVel = Vec3d.ZERO;
         cameraYaw = bodyYaw = mc.player.getYaw();
         cameraPitch = bodyPitch = mc.player.getPitch();
         lastPlayerYaw = bodyYaw;
@@ -431,6 +436,7 @@ public class SculkVisionClient implements ClientModInitializer {
         }
         returning = true;
         returnStartMs = now;
+        freecamVel = Vec3d.ZERO;
         returnFrom = freecamTo != null ? freecamTo : mc.player.getEyePos();
         returnTo = mc.player.getEyePos();
         returnStartYaw = cameraYaw;
@@ -450,6 +456,7 @@ public class SculkVisionClient implements ClientModInitializer {
         outOfBodyPlayer = null;
         freecamFrom = null;
         freecamTo = null;
+        freecamVel = Vec3d.ZERO;
         ejectUntilMs = 0;
         ejectFrom = null;
         ejectTo = null;
@@ -527,24 +534,29 @@ public class SculkVisionClient implements ClientModInitializer {
         double vertical = (mc.options.jumpKey.isPressed() ? 1.0 : 0.0)
                 - (mc.options.sneakKey.isPressed() ? 1.0 : 0.0);
 
-        Vec3d next = freecamTo;
+        // Желаемое направление движения по текущему взгляду.
+        Vec3d input = Vec3d.ZERO;
         if (forward != 0.0 || strafe != 0.0 || vertical != 0.0) {
             double yaw = Math.toRadians(cameraYaw);
             Vec3d look = Vec3d.fromPolar(cameraPitch, cameraYaw);
             double rightX = -Math.cos(yaw);
             double rightZ = -Math.sin(yaw);
-            Vec3d motion = new Vec3d(
+            input = new Vec3d(
                     look.x * forward + rightX * strafe,
                     look.y * forward + vertical,
                     look.z * forward + rightZ * strafe);
-            if (motion.lengthSquared() > 1.0) {
-                motion = motion.normalize();
+            if (input.lengthSquared() > 1.0) {
+                input = input.normalize();
             }
-            next = new Vec3d(
-                    freecamTo.x + motion.x * OUT_OF_BODY_SPEED,
-                    freecamTo.y + motion.y * OUT_OF_BODY_SPEED,
-                    freecamTo.z + motion.z * OUT_OF_BODY_SPEED);
         }
+
+        // Плавно подтягиваем скорость к желаемой — мягкий разгон и торможение.
+        Vec3d targetVelocity = input.multiply(OUT_OF_BODY_SPEED);
+        freecamVel = freecamVel.add(targetVelocity.subtract(freecamVel).multiply(OUT_OF_BODY_ACCEL));
+        if (freecamVel.lengthSquared() < 1.0E-7) {
+            freecamVel = Vec3d.ZERO;
+        }
+        Vec3d next = freecamTo.add(freecamVel);
 
         // Даже если тело сдвинулось (сервер/гравитация), камера не должна отлетать дальше лимита.
         Vec3d bodyCenter = mc.player.getBoundingBox().getCenter();
