@@ -306,8 +306,6 @@ public class SculkVisionClient implements ClientModInitializer {
         outOfBody = true;
         outOfBodyPlayer = mc.player;
         outOfBodyEndsAt = now + OUT_OF_BODY_MS;
-        // Кулдаун считается от активации: на 20 секунд формы и ещё 10 секунд ожидания.
-        outOfBodyReadyAt = now + OUT_OF_BODY_COOLDOWN_MS;
 
         mc.player.setSprinting(false);
         mc.player.sendMessage(Text.literal("Выход из тела: " + (OUT_OF_BODY_MS / 1000) + " с"), true);
@@ -321,6 +319,8 @@ public class SculkVisionClient implements ClientModInitializer {
         outOfBodyPlayer = null;
         freecamFrom = null;
         freecamTo = null;
+        // Перезарядка начинается с момента возвращения в тело.
+        outOfBodyReadyAt = System.currentTimeMillis() + OUT_OF_BODY_COOLDOWN_MS;
         mc.options.setPerspective(savedPerspective);
         if (mc.player != null) {
             // Возвращаемся в тело, глядя туда, куда смотрела свободная камера.
