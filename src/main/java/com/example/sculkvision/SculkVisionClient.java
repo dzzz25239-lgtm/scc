@@ -77,6 +77,7 @@ public class SculkVisionClient implements ClientModInitializer {
     private static Entity lastCamera = null;
 
     private static boolean outOfBody = false;
+    private static PlayerEntity outOfBodyPlayer = null;
     private static Perspective savedPerspective = Perspective.FIRST_PERSON;
     private static long outOfBodyEndsAt = 0;
     private static long outOfBodyReadyAt = 0;
@@ -303,6 +304,7 @@ public class SculkVisionClient implements ClientModInitializer {
         lastPlayerYaw = bodyYaw;
         lastPlayerPitch = bodyPitch;
         outOfBody = true;
+        outOfBodyPlayer = mc.player;
         outOfBodyEndsAt = now + OUT_OF_BODY_MS;
         // Кулдаун считается от активации: на 20 секунд формы и ещё 10 секунд ожидания.
         outOfBodyReadyAt = now + OUT_OF_BODY_COOLDOWN_MS;
@@ -316,6 +318,7 @@ public class SculkVisionClient implements ClientModInitializer {
             return;
         }
         outOfBody = false;
+        outOfBodyPlayer = null;
         freecamFrom = null;
         freecamTo = null;
         mc.options.setPerspective(savedPerspective);
@@ -333,7 +336,8 @@ public class SculkVisionClient implements ClientModInitializer {
         if (!outOfBody) {
             return;
         }
-        if (mc.player == null || mc.world == null || !mc.player.isAlive()) {
+        if (mc.player == null || mc.world == null || !mc.player.isAlive()
+                || mc.player != outOfBodyPlayer) {
             endOutOfBody(mc);
             return;
         }
