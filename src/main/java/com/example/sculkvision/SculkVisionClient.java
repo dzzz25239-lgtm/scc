@@ -12,6 +12,8 @@ import net.minecraft.client.util.InputUtil;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.effect.StatusEffectInstance;
+import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.entity.mob.Monster;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.sound.SoundCategory;
@@ -19,6 +21,7 @@ import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.Box;
+import net.minecraft.world.World;
 import org.lwjgl.glfw.GLFW;
 
 import java.io.InputStream;
@@ -37,6 +40,13 @@ public class SculkVisionClient implements ClientModInitializer {
     public static final long COOLDOWN_MS = 10000;
     public static final double ECHO_RANGE = 32;
 
+    /** Сколько миллисекунд нужно простоять на открытом солнце, чтобы глаза ослепли. */
+    public static final long SUN_EXPOSURE_MS = 10000;
+    /** За сколько миллисекунд в тени глаза полностью восстанавливаются. */
+    public static final long SUN_RECOVERY_MS = 2000;
+    /** Длительность локальной слепоты в тиках, пока игрок остаётся на солнце. */
+    public static final int SUN_BLINDNESS_TICKS = 30;
+
     private static final Identifier SHADER = new Identifier("shaders/post/sculkvision.json");
 
     public static boolean active = false;
@@ -47,6 +57,10 @@ public class SculkVisionClient implements ClientModInitializer {
 
     private static final Map<Integer, Long> LAST_SOUND = new HashMap<>();
     private static final Map<Integer, Long> ECHO = new HashMap<>();
+
+    private static PlayerEntity sunPlayer = null;
+    private static long sunExposureMs = 0;
+    private static long lastSunTick = -1;
 
     @Override
     public void onInitializeClient() {
@@ -77,7 +91,55 @@ public class SculkVisionClient implements ClientModInitializer {
             while (echoKey.wasPressed()) {
                 doEcho(mc);
             }
+            tickSunlight(mc);
         });
+    }
+
+    /**
+     * Чувствительные к свету глаза: если долго стоять на открытом солнце,
+     * локально (только на клиенте, поэтому работает и на серверах) включается слепота.
+     * В тени или под крышей она быстро проходит.
+     */
+    private static void tickSunlight(MinecraftClient mc) {
+        if (!active || mc.player == null || mc.world == null
+                || !mc.player.isAlive() || mc.player.isSpectator()) {
+            sunPlayer = null;
+            sunExposureMs = 0;
+            lastSunTick = -1;
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+        if (sunPlayer != mc.player) {
+            sunPlayer = mc.player;
+            sunExposureMs = 0;
+            lastSunTick = now;
+            return;
+        }
+        long delta = lastSunTick < 0 ? 0 : Math.min(now - lastSunTick, 1000);
+        lastSunTick = now;
+
+        boolean inSun = isInDirectSunlight(mc);
+        if (inSun) {
+            sunExposureMs = Math.min(SUN_EXPOSURE_MS, sunExposureMs + delta);
+        } else {
+            long decay = delta * (SUN_EXPOSURE_MS / SUN_RECOVERY_MS);
+            sunExposureMs = Math.max(0, sunExposureMs - decay);
+        }
+
+        if (inSun && sunExposureMs >= SUN_EXPOSURE_MS) {
+            StatusEffectInstance current = mc.player.getStatusEffect(StatusEffects.BLINDNESS);
+            if (current == null || current.getDuration() <= 10) {
+                mc.player.addStatusEffect(new StatusEffectInstance(
+                        StatusEffects.BLINDNESS, SUN_BLINDNESS_TICKS, 0, false, false, true));
+            }
+        }
+    }
+
+    private static boolean isInDirectSunlight(MinecraftClient mc) {
+        return mc.world.getRegistryKey() == World.OVERWORLD
+                && mc.world.isDay()
+                && mc.player.isSkyVisible();
     }
 
     private static void loadShader(MinecraftClient mc) {
