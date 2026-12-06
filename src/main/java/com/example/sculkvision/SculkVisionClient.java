@@ -139,7 +139,7 @@ public class SculkVisionClient implements ClientModInitializer {
     private static boolean isInDirectSunlight(MinecraftClient mc) {
         return mc.world.getRegistryKey() == World.OVERWORLD
                 && mc.world.isDay()
-                && mc.player.isSkyVisible();
+                && mc.world.isSkyVisible(mc.player.getBlockPos());
     }
 
     private static void loadShader(MinecraftClient mc) {
