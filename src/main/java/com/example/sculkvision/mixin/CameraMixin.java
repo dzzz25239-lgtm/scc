@@ -19,6 +19,12 @@ public abstract class CameraMixin {
     @Shadow
     protected abstract void setRotation(float yaw, float pitch);
 
+    @Inject(method = "update", at = @At("HEAD"))
+    private void sculkvision$syncFreecamRotation(World area, Entity focusedEntity, boolean thirdPerson,
+                                                 boolean inverseView, float tickDelta, CallbackInfo ci) {
+        SculkVisionClient.syncCameraRotation();
+    }
+
     @Inject(method = "update", at = @At("TAIL"))
     private void sculkvision$freecam(World area, Entity focusedEntity, boolean thirdPerson,
                                      boolean inverseView, float tickDelta, CallbackInfo ci) {

@@ -22,6 +22,7 @@ import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.Box;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 import org.lwjgl.glfw.GLFW;
@@ -81,6 +82,14 @@ public class SculkVisionClient implements ClientModInitializer {
     private static long outOfBodyReadyAt = 0;
     private static Vec3d freecamFrom = null;
     private static Vec3d freecamTo = null;
+
+    // Углы камеры живут отдельно от тела: тело остаётся стоять как стояло.
+    private static float cameraYaw = 0.0f;
+    private static float cameraPitch = 0.0f;
+    private static float bodyYaw = 0.0f;
+    private static float bodyPitch = 0.0f;
+    private static float lastPlayerYaw = 0.0f;
+    private static float lastPlayerPitch = 0.0f;
 
     private static final Map<Integer, Long> LAST_SOUND = new HashMap<>();
     private static final Map<Integer, Long> ECHO = new HashMap<>();
@@ -226,13 +235,40 @@ public class SculkVisionClient implements ClientModInitializer {
     }
 
     public static float getFreecamYaw() {
-        MinecraftClient mc = MinecraftClient.getInstance();
-        return mc.player != null ? mc.player.getYaw() : 0.0f;
+        return cameraYaw;
     }
 
     public static float getFreecamPitch() {
+        return cameraPitch;
+    }
+
+    /**
+     * Мышь крутит обычного игрока, поэтому забираем дельту его поворота в камеру,
+     * а тело возвращаем в исходную ориентацию.
+     */
+    public static void syncCameraRotation() {
+        if (!outOfBody) {
+            return;
+        }
         MinecraftClient mc = MinecraftClient.getInstance();
-        return mc.player != null ? mc.player.getPitch() : 0.0f;
+        if (mc.player == null) {
+            return;
+        }
+        float playerYaw = mc.player.getYaw();
+        float playerPitch = mc.player.getPitch();
+        cameraYaw = MathHelper.wrapDegrees(cameraYaw + MathHelper.wrapDegrees(playerYaw - lastPlayerYaw));
+        cameraPitch = MathHelper.clamp(cameraPitch + (playerPitch - lastPlayerPitch), -90.0f, 90.0f);
+        lastPlayerYaw = bodyYaw;
+        lastPlayerPitch = bodyPitch;
+
+        mc.player.setYaw(bodyYaw);
+        mc.player.setPitch(bodyPitch);
+        mc.player.prevYaw = bodyYaw;
+        mc.player.prevPitch = bodyPitch;
+        mc.player.headYaw = bodyYaw;
+        mc.player.prevHeadYaw = bodyYaw;
+        mc.player.bodyYaw = bodyYaw;
+        mc.player.prevBodyYaw = bodyYaw;
     }
 
     private static void toggleOutOfBody(MinecraftClient mc) {
@@ -262,6 +298,10 @@ public class SculkVisionClient implements ClientModInitializer {
         Vec3d eye = mc.player.getEyePos();
         freecamFrom = eye;
         freecamTo = eye;
+        cameraYaw = bodyYaw = mc.player.getYaw();
+        cameraPitch = bodyPitch = mc.player.getPitch();
+        lastPlayerYaw = bodyYaw;
+        lastPlayerPitch = bodyPitch;
         outOfBody = true;
         outOfBodyEndsAt = now + OUT_OF_BODY_MS;
         // Кулдаун считается от активации: на 20 секунд формы и ещё 10 секунд ожидания.
@@ -280,6 +320,11 @@ public class SculkVisionClient implements ClientModInitializer {
         freecamTo = null;
         mc.options.setPerspective(savedPerspective);
         if (mc.player != null) {
+            // Возвращаемся в тело, глядя туда, куда смотрела свободная камера.
+            mc.player.setYaw(cameraYaw);
+            mc.player.setPitch(cameraPitch);
+            mc.player.prevYaw = cameraYaw;
+            mc.player.prevPitch = cameraPitch;
             mc.player.sendMessage(Text.literal("Возвращение в тело"), true);
         }
     }
@@ -314,8 +359,8 @@ public class SculkVisionClient implements ClientModInitializer {
 
         Vec3d next = freecamTo;
         if (forward != 0.0 || strafe != 0.0 || vertical != 0.0) {
-            double yaw = Math.toRadians(mc.player.getYaw());
-            Vec3d look = mc.player.getRotationVector();
+            double yaw = Math.toRadians(cameraYaw);
+            Vec3d look = Vec3d.fromPolar(cameraPitch, cameraYaw);
             double rightX = -Math.cos(yaw);
             double rightZ = -Math.sin(yaw);
             Vec3d motion = new Vec3d(
@@ -325,18 +370,18 @@ public class SculkVisionClient implements ClientModInitializer {
             if (motion.lengthSquared() > 1.0) {
                 motion = motion.normalize();
             }
-            Vec3d target = new Vec3d(
+            next = new Vec3d(
                     freecamTo.x + motion.x * OUT_OF_BODY_SPEED,
                     freecamTo.y + motion.y * OUT_OF_BODY_SPEED,
                     freecamTo.z + motion.z * OUT_OF_BODY_SPEED);
+        }
 
-            Vec3d bodyCenter = mc.player.getBoundingBox().getCenter();
-            Vec3d offset = target.subtract(bodyCenter);
-            double maxDistanceSq = OUT_OF_BODY_RANGE * OUT_OF_BODY_RANGE;
-            if (offset.lengthSquared() > maxDistanceSq) {
-                target = bodyCenter.add(offset.normalize().multiply(OUT_OF_BODY_RANGE));
-            }
-            next = target;
+        // Даже если тело сдвинулось (сервер/гравитация), камера не должна отлетать дальше лимита.
+        Vec3d bodyCenter = mc.player.getBoundingBox().getCenter();
+        Vec3d offset = next.subtract(bodyCenter);
+        double maxDistanceSq = OUT_OF_BODY_RANGE * OUT_OF_BODY_RANGE;
+        if (offset.lengthSquared() > maxDistanceSq) {
+            next = bodyCenter.add(offset.normalize().multiply(OUT_OF_BODY_RANGE));
         }
 
         // Сдвигаем окно интерполяции каждый тик, иначе камера будет дёргаться.
