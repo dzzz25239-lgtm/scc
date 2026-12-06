@@ -4,7 +4,7 @@ import com.example.sculkvision.SculkVisionClient;
 import net.minecraft.client.render.Camera;
 import net.minecraft.entity.Entity;
 import net.minecraft.util.math.Vec3d;
-import net.minecraft.world.World;
+import net.minecraft.world.BlockView;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
@@ -20,13 +20,13 @@ public abstract class CameraMixin {
     protected abstract void setRotation(float yaw, float pitch);
 
     @Inject(method = "update", at = @At("HEAD"))
-    private void sculkvision$syncFreecamRotation(World area, Entity focusedEntity, boolean thirdPerson,
+    private void sculkvision$syncFreecamRotation(BlockView area, Entity focusedEntity, boolean thirdPerson,
                                                  boolean inverseView, float tickDelta, CallbackInfo ci) {
         SculkVisionClient.syncCameraRotation();
     }
 
     @Inject(method = "update", at = @At("TAIL"))
-    private void sculkvision$freecam(World area, Entity focusedEntity, boolean thirdPerson,
+    private void sculkvision$freecam(BlockView area, Entity focusedEntity, boolean thirdPerson,
                                      boolean inverseView, float tickDelta, CallbackInfo ci) {
         Vec3d pos = SculkVisionClient.getFreecamPos(tickDelta);
         if (pos != null) {
