@@ -10,10 +10,15 @@ out vec4 fragColor;
 const float EDGE_LOW = 0.30;
 const float EDGE_HIGH = 0.80;
 const float FILL = 0.03;
-// Чувствительность в темноте (больше = лучше видно в темноте)
-const float DARK_BIAS = 0.08;
+// В темноте: ниже порог контуров, ярче линии и чуть видно саму сцену
+const float DARK_EDGE_LOW = 0.20;
+const float DARK_EDGE_HIGH = 0.62;
+// Чувствительность в темноте (меньше = чувствительнее)
+const float DARK_BIAS = 0.05;
 // Яркость линий в полной темноте (1.0 = как на свету)
-const float DARK_STRENGTH = 0.45;
+const float DARK_STRENGTH = 0.60;
+// Насколько видно саму сцену в темноте (0 = только контуры)
+const float DARK_FILL = 0.12;
 
 vec3 tex(vec2 uv) {
     return texture(DiffuseSampler, uv).rgb;
@@ -48,12 +53,16 @@ void main() {
     vec3 s = base + tl + t + tr + l + r + bl + b + br;
     float avg = dot(s, vec3(0.3333)) / 9.0;
 
-    // В темноте перепады маленькие, поэтому делим на яркость
-    float edge = smoothstep(EDGE_LOW, EDGE_HIGH, mag / (avg + DARK_BIAS));
-
     float light = smoothstep(0.02, 0.30, avg);
+
+    // В темноте перепады маленькие, поэтому делим на яркость
+    float edgeLow = mix(DARK_EDGE_LOW, EDGE_LOW, light);
+    float edgeHigh = mix(DARK_EDGE_HIGH, EDGE_HIGH, light);
+    float edge = smoothstep(edgeLow, edgeHigh, mag / (avg + DARK_BIAS));
+
     float strength = mix(DARK_STRENGTH, 1.0, light);
+    float fill = mix(DARK_FILL, FILL, light);
 
     vec3 col = s / max(max(s.r, max(s.g, s.b)), 0.001);
-    fragColor = vec4(col * edge * strength + base * FILL, 1.0);
-} 
+    fragColor = vec4(col * edge * strength + base * fill, 1.0);
+}
