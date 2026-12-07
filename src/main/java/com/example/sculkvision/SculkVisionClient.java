@@ -41,6 +41,9 @@ public class SculkVisionClient implements ClientModInitializer {
     public static final long GLOW_MS = 1500;
     public static final double RANGE = 40;
 
+    /** Прозрачность модели шумящей сущности (0..1). */
+    public static final float GHOST_ALPHA = 0.5f;
+
     public static final long ECHO_MS = 4000;
     public static final long COOLDOWN_MS = 10000;
     public static final double ECHO_RANGE = 32;
@@ -712,6 +715,11 @@ public class SculkVisionClient implements ClientModInitializer {
     public static boolean hideEntity(Entity e) {
         if (!active || !(e instanceof LivingEntity)) return false;
         return e != MinecraftClient.getInstance().player;
+    }
+
+    /** Шумная сущность: рисуем её полупрозрачной, а не только контуром. */
+    public static boolean ghostEntity(Entity e) {
+        return hideEntity(e) && shouldGlow(e);
     }
 
     public static int colorFor(Entity e) {

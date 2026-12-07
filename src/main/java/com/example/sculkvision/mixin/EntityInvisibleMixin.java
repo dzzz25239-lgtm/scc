@@ -14,7 +14,9 @@ public class EntityInvisibleMixin {
     private void sculkvision$invisibleTo(PlayerEntity player, CallbackInfoReturnable<Boolean> cir) {
         Entity self = (Entity) (Object) this;
         if (self.getWorld().isClient && SculkVisionClient.hideEntity(self)) {
-            cir.setReturnValue(true);
+            // Шумные сущности ваниль рисует «призраком» (полупрозрачная модель),
+            // а тихие остаются полностью невидимыми.
+            cir.setReturnValue(!SculkVisionClient.ghostEntity(self));
         }
     }
 } 
