@@ -44,6 +44,10 @@ public class SculkVisionClient implements ClientModInitializer {
     public static final long ECHO_MS = 4000;
     public static final long COOLDOWN_MS = 10000;
     public static final double ECHO_RANGE = 32;
+    /** Сколько держится виньетка после эхолокации. */
+    public static final long ECHO_VIGNETTE_MS = 2500;
+    /** Длительность появления и затухания виньетки эхолокации. */
+    public static final long ECHO_VIGNETTE_FADE_MS = 450;
 
     /** Сколько миллисекунд нужно простоять на открытом солнце, чтобы глаза ослепли. */
     public static final long SUN_EXPOSURE_MS = 10000;
@@ -92,6 +96,7 @@ public class SculkVisionClient implements ClientModInitializer {
     private static KeyBinding echoKey;
     private static KeyBinding bodyKey;
     private static long echoReadyAt = 0;
+    private static long echoVignetteAt = 0;
     private static Entity lastCamera = null;
 
     private static boolean outOfBody = false;
@@ -315,18 +320,48 @@ public class SculkVisionClient implements ClientModInitializer {
 
     /** Насколько сильно сейчас видна виньетка (0..1). */
     public static float getVignetteStrength() {
-        if (!outOfBody) {
+        float strength = echoVignetteStrength();
+        if (outOfBody) {
+            float bodyStrength;
+            if (returning) {
+                bodyStrength = 1.0f - easeIn(returnProgress());
+            } else {
+                long now = System.currentTimeMillis();
+                if (ejectUntilMs > 0 && now < ejectUntilMs && OUT_OF_BODY_EJECT_MS > 0) {
+                    // Плавно проявляем виньетку во время выталкивания.
+                    bodyStrength = MathHelper.clamp(
+                            (now - ejectStartMs) / (float) OUT_OF_BODY_EJECT_MS, 0.0f, 1.0f);
+                } else {
+                    bodyStrength = 1.0f;
+                }
+            }
+            strength = Math.max(strength, bodyStrength);
+        }
+        return strength;
+    }
+
+    /** Виньетка после эхолокации: плавное появление и затухание. */
+    private static float echoVignetteStrength() {
+        if (echoVignetteAt <= 0 || ECHO_VIGNETTE_MS <= 0) {
             return 0.0f;
         }
-        if (returning) {
-            return 1.0f - easeIn(returnProgress());
+        long elapsed = System.currentTimeMillis() - echoVignetteAt;
+        if (elapsed < 0) {
+            return 0.0f;
         }
-        long now = System.currentTimeMillis();
-        if (ejectUntilMs > 0 && now < ejectUntilMs && OUT_OF_BODY_EJECT_MS > 0) {
-            // Плавно проявляем виньетку во время выталкивания.
-            return MathHelper.clamp((now - ejectStartMs) / (float) OUT_OF_BODY_EJECT_MS, 0.0f, 1.0f);
+        if (elapsed >= ECHO_VIGNETTE_MS) {
+            echoVignetteAt = 0;
+            return 0.0f;
         }
-        return 1.0f;
+        if (ECHO_VIGNETTE_FADE_MS <= 0) {
+            return 1.0f;
+        }
+        float fadeIn = MathHelper.clamp(elapsed / (float) ECHO_VIGNETTE_FADE_MS, 0.0f, 1.0f);
+        long fadeStart = ECHO_VIGNETTE_MS - ECHO_VIGNETTE_FADE_MS;
+        float fadeOut = elapsed <= fadeStart
+                ? 1.0f
+                : MathHelper.clamp((ECHO_VIGNETTE_MS - elapsed) / (float) ECHO_VIGNETTE_FADE_MS, 0.0f, 1.0f);
+        return Math.min(fadeIn, fadeOut);
     }
 
     /** Прогресс обратной анимации 0..1 по реальному времени. */
@@ -615,6 +650,7 @@ public class SculkVisionClient implements ClientModInitializer {
             return;
         }
         echoReadyAt = now + COOLDOWN_MS;
+        echoVignetteAt = now;
         mc.getSoundManager().play(PositionedSoundInstance.master(SoundEvents.BLOCK_SCULK_SENSOR_CLICKING, 0.8f, 1.0f));
 
         Box box = mc.player.getBoundingBox().expand(ECHO_RANGE);
