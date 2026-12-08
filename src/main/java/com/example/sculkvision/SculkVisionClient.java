@@ -1,13 +1,18 @@
 package com.example.sculkvision;
 
 import com.example.sculkvision.mixin.GameRendererAccessor;
+import com.example.sculkvision.mixin.PostEffectProcessorAccessor;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
-import net.fabricmc.loader.api.FabricLoader;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gl.PostEffectPass;
+import net.minecraft.client.gl.PostEffectProcessor;
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.screen.GameMenuScreen;
+import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.option.Perspective;
 import net.minecraft.client.sound.PositionedSoundInstance;
@@ -29,31 +34,17 @@ import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 import org.lwjgl.glfw.GLFW;
 
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Properties;
 
 public class SculkVisionClient implements ClientModInitializer {
-    public static final long GLOW_MS = 1500;
     public static final double RANGE = 40;
 
-    /** Прозрачность модели шумящей сущности (0..1). */
-    public static final float GHOST_ALPHA = 0.5f;
-
-    public static final long ECHO_MS = 4000;
-    public static final long COOLDOWN_MS = 10000;
-    public static final double ECHO_RANGE = 32;
     /** Сколько держится виньетка после эхолокации. */
     public static final long ECHO_VIGNETTE_MS = 2500;
     /** Длительность появления и затухания виньетки эхолокации. */
     public static final long ECHO_VIGNETTE_FADE_MS = 450;
 
-    /** Сколько миллисекунд нужно простоять на открытом солнце, чтобы глаза ослепли. */
-    public static final long SUN_EXPOSURE_MS = 10000;
     /** За сколько миллисекунд в тени глаза полностью восстанавливаются. */
     public static final long SUN_RECOVERY_MS = 2000;
     /**
@@ -65,10 +56,6 @@ public class SculkVisionClient implements ClientModInitializer {
     /** Через сколько миллисекунд в тени слепота снимается. */
     public static final long BLINDNESS_CLEAR_MS = 1500;
 
-    /** Сколько длится выход из тела. */
-    public static final long OUT_OF_BODY_MS = 20000;
-    /** Перезарядка способности (считается от момента возвращения в тело). */
-    public static final long OUT_OF_BODY_COOLDOWN_MS = 30000;
     /** Максимальное расстояние камеры от тела. */
     public static final double OUT_OF_BODY_RANGE = 20.0;
     /** Скорость полёта камеры, блоков за тик. */
@@ -98,6 +85,7 @@ public class SculkVisionClient implements ClientModInitializer {
     private static KeyBinding toggleKey;
     private static KeyBinding echoKey;
     private static KeyBinding bodyKey;
+    private static KeyBinding menuKey;
     private static long echoReadyAt = 0;
     private static long echoVignetteAt = 0;
     private static Entity lastCamera = null;
@@ -150,6 +138,8 @@ public class SculkVisionClient implements ClientModInitializer {
                 "key.sculkvision.echo", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_R, "category.sculkvision"));
         bodyKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.sculkvision.body", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_G, "category.sculkvision"));
+        menuKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.sculkvision.menu", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_K, "category.sculkvision"));
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             Entity cam = mc.getCameraEntity();
@@ -158,13 +148,7 @@ public class SculkVisionClient implements ClientModInitializer {
                 if (active && cam != null) loadShader(mc);
             }
             while (toggleKey.wasPressed()) {
-                active = !active;
-                saveConfig();
-                if (active) {
-                    loadShader(mc);
-                } else if (mc.gameRenderer != null) {
-                    mc.gameRenderer.disablePostProcessor();
-                }
+                setActive(mc, !active);
                 if (mc.player != null) {
                     mc.player.sendMessage(Text.literal("Скалк зрение: " + (active ? "ВКЛ" : "ВЫКЛ")), true);
                 }
@@ -175,8 +159,27 @@ public class SculkVisionClient implements ClientModInitializer {
             while (bodyKey.wasPressed()) {
                 toggleOutOfBody(mc);
             }
+            while (menuKey.wasPressed()) {
+                if (mc.currentScreen == null) {
+                    mc.setScreen(new SculkVisionConfigScreen(null));
+                }
+            }
             tickOutOfBody(mc);
             tickSunlight(mc);
+            applyBlindnessShader(mc);
+        });
+
+        // Кнопка настроек в меню паузы (ESC).
+        ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
+            if (!(screen instanceof GameMenuScreen)) {
+                return;
+            }
+            ButtonWidget button = ButtonWidget.builder(Text.literal("Sculk Vision: настройки"),
+                            b -> client.setScreen(new SculkVisionConfigScreen(screen)))
+                    .position(6, scaledHeight - 26)
+                    .width(140)
+                    .build();
+            screen.addDrawableChild(button);
         });
 
         HudRenderCallback.EVENT.register((context, tickDelta) -> renderOutOfBodyVignette(context));
@@ -208,7 +211,7 @@ public class SculkVisionClient implements ClientModInitializer {
      * В тени или под крышей она быстро проходит.
      */
     private static void tickSunlight(MinecraftClient mc) {
-        if (!active || mc.player == null || mc.world == null
+        if (!active || !SculkVisionSettings.blindnessEnabled || mc.player == null || mc.world == null
                 || !mc.player.isAlive() || mc.player.isSpectator()) {
             clearSunBlindness(mc.player);
             sunPlayer = null;
@@ -229,12 +232,13 @@ public class SculkVisionClient implements ClientModInitializer {
         long delta = lastSunTick < 0 ? 0 : Math.min(now - lastSunTick, 1000);
         lastSunTick = now;
 
+        long exposureNeeded = SculkVisionSettings.sunExposureMs();
         boolean inSun = isInDirectSunlight(mc);
         if (inSun) {
-            sunExposureMs = Math.min(SUN_EXPOSURE_MS, sunExposureMs + delta);
+            sunExposureMs = Math.min(exposureNeeded, sunExposureMs + delta);
             shadeSinceMs = -1;
         } else {
-            long decay = delta * (SUN_EXPOSURE_MS / SUN_RECOVERY_MS);
+            long decay = (long) (delta * (exposureNeeded / (double) SUN_RECOVERY_MS));
             sunExposureMs = Math.max(0, sunExposureMs - decay);
         }
 
@@ -245,10 +249,18 @@ public class SculkVisionClient implements ClientModInitializer {
             shadeSinceMs = -1;
         }
 
-        if (inSun && sunExposureMs >= SUN_EXPOSURE_MS) {
+        int amplifier = MathHelper.clamp(SculkVisionSettings.blindnessStrength,
+                SculkVisionSettings.MIN_BLINDNESS, SculkVisionSettings.MAX_BLINDNESS) - 1;
+        if (inSun && sunExposureMs >= exposureNeeded) {
             if (current == null) {
                 sunBlindness = new StatusEffectInstance(
-                        StatusEffects.BLINDNESS, SUN_BLINDNESS_TICKS, 0, false, false, true);
+                        StatusEffects.BLINDNESS, SUN_BLINDNESS_TICKS, amplifier, false, false, true);
+                mc.player.addStatusEffect(sunBlindness);
+            } else if (current == sunBlindness && current.getAmplifier() != amplifier) {
+                // Силу слепоты поменяли в меню — перевыдаём эффект с новым уровнем.
+                mc.player.removeStatusEffect(StatusEffects.BLINDNESS);
+                sunBlindness = new StatusEffectInstance(
+                        StatusEffects.BLINDNESS, SUN_BLINDNESS_TICKS, amplifier, false, false, true);
                 mc.player.addStatusEffect(sunBlindness);
             }
         } else if (!inSun && sunBlindness != null) {
@@ -282,6 +294,67 @@ public class SculkVisionClient implements ClientModInitializer {
             timeOfDay += 24000L;
         }
         return timeOfDay < 12000L && mc.world.isSkyVisible(mc.player.getBlockPos());
+    }
+
+    /** Переключить скалк-зрение (клавиша V и меню настроек). */
+    public static void setActive(MinecraftClient mc, boolean value) {
+        active = value;
+        SculkVisionSettings.shaderEnabled = value;
+        if (active) {
+            loadShader(mc);
+        } else if (mc.gameRenderer != null) {
+            mc.gameRenderer.disablePostProcessor();
+            if (mc.player != null) {
+                clearSunBlindness(mc.player);
+            }
+        }
+        saveConfig();
+    }
+
+    /** Применить настройки, которым нужен немедленный эффект (например, после «Сбросить»). */
+    public static void applySettings(MinecraftClient mc) {
+        if (active != SculkVisionSettings.shaderEnabled) {
+            setActive(mc, SculkVisionSettings.shaderEnabled);
+        } else {
+            saveConfig();
+        }
+        applyBlindnessSetting(mc);
+    }
+
+    /** Выключение слепоты сразу снимает уже выданный мод эффект. */
+    public static void applyBlindnessSetting(MinecraftClient mc) {
+        if (!SculkVisionSettings.blindnessEnabled) {
+            clearSunBlindness(mc.player);
+            sunPlayer = null;
+            sunExposureMs = 0;
+            lastSunTick = -1;
+        }
+        SculkVisionSettings.save();
+    }
+
+    /** Прозрачность модели шумящего существа (0..1). */
+    public static float ghostAlpha() {
+        return SculkVisionSettings.ghostAlpha();
+    }
+
+    /** Передаёт силу слепоты в шейдер: чем сильнее слепота, тем глуше картинка. */
+    private static void applyBlindnessShader(MinecraftClient mc) {
+        if (mc.gameRenderer == null) {
+            return;
+        }
+        PostEffectProcessor processor = mc.gameRenderer.getPostProcessor();
+        if (processor == null) {
+            return;
+        }
+        float value = 0.0f;
+        if (sunBlindness != null) {
+            int strength = MathHelper.clamp(SculkVisionSettings.blindnessStrength,
+                    SculkVisionSettings.MIN_BLINDNESS, SculkVisionSettings.MAX_BLINDNESS);
+            value = (strength - 1) / (float) (SculkVisionSettings.MAX_BLINDNESS - 1);
+        }
+        for (PostEffectPass pass : ((PostEffectProcessorAccessor) processor).sculkvision$getPasses()) {
+            pass.getProgram().getUniformByNameOrDummy("Blindness").set(value);
+        }
     }
 
     public static boolean isOutOfBody() {
@@ -451,7 +524,7 @@ public class SculkVisionClient implements ClientModInitializer {
         lastPlayerPitch = bodyPitch;
         outOfBody = true;
         outOfBodyPlayer = mc.player;
-        outOfBodyEndsAt = now + OUT_OF_BODY_MS;
+        outOfBodyEndsAt = now + SculkVisionSettings.outOfBodyMs();
 
         // Камера стартует в глазах и за 0.6 с «выталкивается» назад из тела.
         double yawRad = Math.toRadians(bodyYaw);
@@ -464,7 +537,8 @@ public class SculkVisionClient implements ClientModInitializer {
 
         mc.player.setSprinting(false);
         playBodySound(mc, 0.8f);
-        mc.player.sendMessage(Text.literal("Выход из тела: " + (OUT_OF_BODY_MS / 1000) + " с"), true);
+        mc.player.sendMessage(Text.literal("Выход из тела: "
+                + SculkVisionSettings.outOfBodySeconds + " с"), true);
     }
 
     /** Начать плавное втягивание камеры обратно в тело. */
@@ -501,7 +575,7 @@ public class SculkVisionClient implements ClientModInitializer {
         returnFrom = null;
         returnTo = null;
         // Перезарядка начинается с момента возвращения в тело.
-        outOfBodyReadyAt = System.currentTimeMillis() + OUT_OF_BODY_COOLDOWN_MS;
+        outOfBodyReadyAt = System.currentTimeMillis() + SculkVisionSettings.outOfBodyCooldownMs();
         mc.options.setPerspective(savedPerspective);
         if (mc.player != null) {
             // Возвращаемся в тело, глядя туда же, куда смотрели при выходе.
@@ -615,33 +689,14 @@ public class SculkVisionClient implements ClientModInitializer {
         }
     }
 
-    private static Path configPath() {
-        return FabricLoader.getInstance().getConfigDir().resolve("sculkvision.properties");
-    }
-
     private static void loadConfig() {
-        try {
-            Path p = configPath();
-            if (Files.exists(p)) {
-                Properties pr = new Properties();
-                try (InputStream in = Files.newInputStream(p)) {
-                    pr.load(in);
-                }
-                active = Boolean.parseBoolean(pr.getProperty("shader", "false"));
-            }
-        } catch (Exception ignored) {
-        }
+        SculkVisionSettings.load();
+        active = SculkVisionSettings.shaderEnabled;
     }
 
     private static void saveConfig() {
-        try {
-            Properties pr = new Properties();
-            pr.setProperty("shader", String.valueOf(active));
-            try (OutputStream out = Files.newOutputStream(configPath())) {
-                pr.store(out, "Sculk Vision");
-            }
-        } catch (Exception ignored) {
-        }
+        SculkVisionSettings.shaderEnabled = active;
+        SculkVisionSettings.save();
     }
 
     private static void doEcho(MinecraftClient mc) {
@@ -652,13 +707,14 @@ public class SculkVisionClient implements ClientModInitializer {
             mc.player.sendMessage(Text.literal("Эхолокация: перезарядка " + left + " с"), true);
             return;
         }
-        echoReadyAt = now + COOLDOWN_MS;
+        echoReadyAt = now + SculkVisionSettings.echoCooldownMs();
         echoVignetteAt = now;
         mc.getSoundManager().play(PositionedSoundInstance.master(SoundEvents.BLOCK_SCULK_SENSOR_CLICKING, 0.8f, 1.0f));
 
-        Box box = mc.player.getBoundingBox().expand(ECHO_RANGE);
+        double echoRange = SculkVisionSettings.echoRange;
+        Box box = mc.player.getBoundingBox().expand(echoRange);
         for (LivingEntity e : mc.world.getEntitiesByClass(LivingEntity.class, box, en -> en != mc.player)) {
-            if (e.squaredDistanceTo(mc.player) <= ECHO_RANGE * ECHO_RANGE) {
+            if (e.squaredDistanceTo(mc.player) <= echoRange * echoRange) {
                 ECHO.put(e.getId(), now);
             }
         }
@@ -694,13 +750,13 @@ public class SculkVisionClient implements ClientModInitializer {
 
         Long echo = ECHO.get(e.getId());
         if (echo != null) {
-            if (now - echo <= ECHO_MS) return true;
+            if (now - echo <= SculkVisionSettings.echoGlowMs()) return true;
             ECHO.remove(e.getId());
         }
 
         Long t = LAST_SOUND.get(e.getId());
         if (t == null) return false;
-        if (now - t > GLOW_MS) {
+        if (now - t > SculkVisionSettings.glowMs) {
             LAST_SOUND.remove(e.getId());
             return false;
         }

@@ -2,6 +2,8 @@
 
 uniform sampler2D DiffuseSampler;
 uniform vec2 InSize;
+// Сила слепоты: 0 — нет, 1 — максимум (задаётся из меню мода)
+uniform float Blindness;
 
 in vec2 texCoord;
 out vec4 fragColor;
@@ -62,6 +64,9 @@ void main() {
 
     float strength = mix(DARK_STRENGTH, 1.0, light);
     float fill = mix(DARK_FILL, FILL, light);
+    // Слепота гасит и контуры, и остатки сцены: чем сильнее, тем глуше картинка.
+    strength *= 1.0 - Blindness * 0.70;
+    fill *= 1.0 - Blindness * 0.90;
 
     vec3 col = s / max(max(s.r, max(s.g, s.b)), 0.001);
     fragColor = vec4(col * edge * strength + base * fill, 1.0);
