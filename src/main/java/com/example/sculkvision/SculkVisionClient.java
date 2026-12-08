@@ -19,6 +19,7 @@ import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.entity.mob.Monster;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.particle.ParticleTypes;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
@@ -33,7 +34,10 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 
@@ -43,6 +47,13 @@ public class SculkVisionClient implements ClientModInitializer {
 
     /** Прозрачность модели шумящей сущности (0..1). */
     public static final float GHOST_ALPHA = 0.5f;
+
+    /** Сколько миллисекунд «звуковая» частица летит от сущности к игроку. */
+    public static final long SOUND_PULSE_MS = 550;
+    /** Минимальный интервал между импульсами от одной сущности. */
+    public static final long SOUND_PULSE_INTERVAL_MS = 400;
+    /** Минимальный интервал между звуками скалк-сенсора. */
+    public static final long SENSOR_SOUND_COOLDOWN_MS = 450;
 
     public static final long ECHO_MS = 4000;
     public static final long COOLDOWN_MS = 10000;
@@ -133,6 +144,22 @@ public class SculkVisionClient implements ClientModInitializer {
 
     private static final Map<Integer, Long> LAST_SOUND = new HashMap<>();
     private static final Map<Integer, Long> ECHO = new HashMap<>();
+    /** Активные «звуковые» частицы, летящие от сущностей к игроку. */
+    private static final List<SoundPulse> SOUND_PULSES = new ArrayList<>();
+    /** Когда от сущности последний раз запускался импульс (для троттлинга). */
+    private static final Map<Integer, Long> LAST_SOUND_PULSE = new HashMap<>();
+    private static long lastSensorSoundAt = 0;
+
+    /** Один импульс: точка старта и время запуска. */
+    private static final class SoundPulse {
+        private final Vec3d from;
+        private final long startMs;
+
+        private SoundPulse(Vec3d from, long startMs) {
+            this.from = from;
+            this.startMs = startMs;
+        }
+    }
 
     private static PlayerEntity sunPlayer = null;
     private static long sunExposureMs = 0;
@@ -177,6 +204,7 @@ public class SculkVisionClient implements ClientModInitializer {
             }
             tickOutOfBody(mc);
             tickSunlight(mc);
+            tickSoundPulses(mc);
         });
 
         HudRenderCallback.EVENT.register((context, tickDelta) -> renderOutOfBodyVignette(context));
@@ -684,7 +712,73 @@ public class SculkVisionClient implements ClientModInitializer {
                 best = e;
             }
         }
-        if (best != null) LAST_SOUND.put(best.getId(), System.currentTimeMillis());
+        if (best != null) {
+            LAST_SOUND.put(best.getId(), System.currentTimeMillis());
+            spawnSoundPulse(mc, best);
+        }
+    }
+
+    /** Запускает звуковую частицу от сущности к игроку и клик скалк-сенсора. */
+    private static void spawnSoundPulse(MinecraftClient mc, LivingEntity entity) {
+        if (!active || mc.player == null || mc.world == null) return;
+        long now = System.currentTimeMillis();
+        Long last = LAST_SOUND_PULSE.get(entity.getId());
+        if (last != null && now - last < SOUND_PULSE_INTERVAL_MS) return;
+        LAST_SOUND_PULSE.put(entity.getId(), now);
+
+        SOUND_PULSES.add(new SoundPulse(entity.getEyePos(), now));
+
+        if (now - lastSensorSoundAt >= SENSOR_SOUND_COOLDOWN_MS) {
+            lastSensorSoundAt = now;
+            float pitch = 1.45f + (float) (Math.random() * 0.35);
+            mc.getSoundManager().play(PositionedSoundInstance.master(
+                    SoundEvents.BLOCK_SCULK_SENSOR_CLICKING, pitch, 0.55f));
+        }
+    }
+
+    /** Двигает «звуковые» частицы к игроку и убирает отработавшие. */
+    private static void tickSoundPulses(MinecraftClient mc) {
+        if (!active || mc.player == null || mc.world == null) {
+            SOUND_PULSES.clear();
+            return;
+        }
+        long now = System.currentTimeMillis();
+        Vec3d target = mc.player.getEyePos();
+        if (mc.gameRenderer != null && mc.gameRenderer.getCamera() != null) {
+            target = mc.gameRenderer.getCamera().getPos();
+        }
+
+        Iterator<SoundPulse> it = SOUND_PULSES.iterator();
+        while (it.hasNext()) {
+            SoundPulse pulse = it.next();
+            float t = (now - pulse.startMs) / (float) SOUND_PULSE_MS;
+            if (t >= 1.0f) {
+                it.remove();
+                continue;
+            }
+            if (t < 0.0f) continue;
+            spawnPulseParticle(mc.world, pulse, target, t);
+            if (t > 0.05f) {
+                spawnPulseParticle(mc.world, pulse, target, t - 0.05f);
+            }
+        }
+
+        if (LAST_SOUND_PULSE.size() > 64) {
+            LAST_SOUND_PULSE.entrySet().removeIf(entry -> now - entry.getValue() > 5000);
+        }
+    }
+
+    /** Одна точка следа: от точки старта к текущей камере с лёгкой дугой. */
+    private static void spawnPulseParticle(ClientWorld world, SoundPulse pulse, Vec3d target, float t) {
+        float clamped = MathHelper.clamp(t, 0.0f, 1.0f);
+        Vec3d pos = pulse.from.lerp(target, clamped);
+        double arc = Math.sin(clamped * Math.PI) * 0.25;
+        double jitter = 0.04;
+        world.addParticle(ParticleTypes.SCULK_SOUL,
+                pos.x + (Math.random() - 0.5) * jitter,
+                pos.y + arc + (Math.random() - 0.5) * jitter,
+                pos.z + (Math.random() - 0.5) * jitter,
+                0.0, 0.0, 0.0);
     }
 
     public static boolean shouldGlow(Entity e) {
