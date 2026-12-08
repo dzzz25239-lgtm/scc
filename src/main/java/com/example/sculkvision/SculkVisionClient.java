@@ -19,6 +19,7 @@ import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.entity.mob.Monster;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.particle.ParticleEffect;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
@@ -49,11 +50,9 @@ public class SculkVisionClient implements ClientModInitializer {
     public static final float GHOST_ALPHA = 0.5f;
 
     /** Сколько миллисекунд «звуковая» частица летит от сущности к игроку. */
-    public static final long SOUND_PULSE_MS = 550;
+    public static final long SOUND_PULSE_MS = 800;
     /** Минимальный интервал между импульсами от одной сущности. */
     public static final long SOUND_PULSE_INTERVAL_MS = 400;
-    /** Минимальный интервал между звуками скалк-сенсора. */
-    public static final long SENSOR_SOUND_COOLDOWN_MS = 450;
 
     public static final long ECHO_MS = 4000;
     public static final long COOLDOWN_MS = 10000;
@@ -148,7 +147,6 @@ public class SculkVisionClient implements ClientModInitializer {
     private static final List<SoundPulse> SOUND_PULSES = new ArrayList<>();
     /** Когда от сущности последний раз запускался импульс (для троттлинга). */
     private static final Map<Integer, Long> LAST_SOUND_PULSE = new HashMap<>();
-    private static long lastSensorSoundAt = 0;
 
     /** Один импульс: точка старта и время запуска. */
     private static final class SoundPulse {
@@ -688,6 +686,7 @@ public class SculkVisionClient implements ClientModInitializer {
         for (LivingEntity e : mc.world.getEntitiesByClass(LivingEntity.class, box, en -> en != mc.player)) {
             if (e.squaredDistanceTo(mc.player) <= ECHO_RANGE * ECHO_RANGE) {
                 ECHO.put(e.getId(), now);
+                spawnSoundPulse(mc, e);
             }
         }
         mc.player.sendMessage(Text.literal("Эхолокация!"), true);
@@ -718,7 +717,7 @@ public class SculkVisionClient implements ClientModInitializer {
         }
     }
 
-    /** Запускает звуковую частицу от сущности к игроку и клик скалк-сенсора. */
+    /** Запускает звуковую частицу от сущности к игроку. */
     private static void spawnSoundPulse(MinecraftClient mc, LivingEntity entity) {
         if (!active || mc.player == null || mc.world == null) return;
         long now = System.currentTimeMillis();
@@ -727,13 +726,6 @@ public class SculkVisionClient implements ClientModInitializer {
         LAST_SOUND_PULSE.put(entity.getId(), now);
 
         SOUND_PULSES.add(new SoundPulse(entity.getEyePos(), now));
-
-        if (now - lastSensorSoundAt >= SENSOR_SOUND_COOLDOWN_MS) {
-            lastSensorSoundAt = now;
-            float pitch = 1.45f + (float) (Math.random() * 0.35);
-            mc.getSoundManager().play(PositionedSoundInstance.master(
-                    SoundEvents.BLOCK_SCULK_SENSOR_CLICKING, pitch, 0.55f));
-        }
     }
 
     /** Двигает «звуковые» частицы к игроку и убирает отработавшие. */
@@ -757,10 +749,10 @@ public class SculkVisionClient implements ClientModInitializer {
                 continue;
             }
             if (t < 0.0f) continue;
-            spawnPulseParticle(mc.world, pulse, target, t);
-            if (t > 0.05f) {
-                spawnPulseParticle(mc.world, pulse, target, t - 0.05f);
-            }
+            // Голова волны — крупная «звуковая» частица, за ней след из искр.
+            spawnPulseParticle(mc.world, pulse, target, t, ParticleTypes.SONIC_BOOM);
+            if (t > 0.03f) spawnPulseParticle(mc.world, pulse, target, t - 0.03f, ParticleTypes.SCULK_CHARGE_POP);
+            if (t > 0.06f) spawnPulseParticle(mc.world, pulse, target, t - 0.06f, ParticleTypes.SCULK_CHARGE_POP);
         }
 
         if (LAST_SOUND_PULSE.size() > 64) {
@@ -769,12 +761,13 @@ public class SculkVisionClient implements ClientModInitializer {
     }
 
     /** Одна точка следа: от точки старта к текущей камере с лёгкой дугой. */
-    private static void spawnPulseParticle(ClientWorld world, SoundPulse pulse, Vec3d target, float t) {
+    private static void spawnPulseParticle(ClientWorld world, SoundPulse pulse, Vec3d target, float t,
+                                           ParticleEffect particle) {
         float clamped = MathHelper.clamp(t, 0.0f, 1.0f);
         Vec3d pos = pulse.from.lerp(target, clamped);
         double arc = Math.sin(clamped * Math.PI) * 0.25;
-        double jitter = 0.04;
-        world.addParticle(ParticleTypes.SCULK_SOUL,
+        double jitter = 0.03;
+        world.addParticle(particle,
                 pos.x + (Math.random() - 0.5) * jitter,
                 pos.y + arc + (Math.random() - 0.5) * jitter,
                 pos.z + (Math.random() - 0.5) * jitter,
