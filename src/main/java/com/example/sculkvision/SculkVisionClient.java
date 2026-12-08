@@ -2,6 +2,7 @@ package com.example.sculkvision;
 
 import com.example.sculkvision.mixin.GameRendererAccessor;
 import com.example.sculkvision.mixin.PostEffectProcessorAccessor;
+import com.example.sculkvision.mixin.ScreenAccessor;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
@@ -12,6 +13,7 @@ import net.minecraft.client.gl.PostEffectPass;
 import net.minecraft.client.gl.PostEffectProcessor;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.GameMenuScreen;
+import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.option.Perspective;
@@ -179,10 +181,18 @@ public class SculkVisionClient implements ClientModInitializer {
                     .position(6, scaledHeight - 26)
                     .width(140)
                     .build();
-            screen.addDrawableChild(button);
+            addWidget(screen, button);
         });
 
         HudRenderCallback.EVENT.register((context, tickDelta) -> renderOutOfBodyVignette(context));
+    }
+
+    /** Добавляет виджет в чужой экран: addDrawableChild в 1.20.1 protected. */
+    private static void addWidget(Screen screen, ButtonWidget widget) {
+        ScreenAccessor accessor = (ScreenAccessor) screen;
+        accessor.sculkvision$getChildren().add(widget);
+        accessor.sculkvision$getDrawables().add(widget);
+        accessor.sculkvision$getSelectables().add(widget);
     }
 
     /** Лёгкая виньетка сверху и снизу экрана, пока игрок вне тела. */
