@@ -18,7 +18,7 @@ public class SculkVisionConfigScreen extends Screen {
     private final Screen parent;
 
     public SculkVisionConfigScreen(Screen parent) {
-        super(Text.literal("Sculk Vision"));
+        super(Text.literal("Sculk Vision (тест)"));
         this.parent = parent;
     }
 
@@ -27,10 +27,10 @@ public class SculkVisionConfigScreen extends Screen {
         int columnWidth = Math.max(140, Math.min(200, this.width / 2 - 12));
         int left = this.width / 2 - columnWidth - 4;
         int right = this.width / 2 + 4;
-        int y = 34;
-        int row = 24;
+        int y = 30;
+        int row = 22;
 
-        // Левая колонка: зрение, слепота и её сила.
+        // Левая колонка: зрение, слепота и эхолокация.
         this.addDrawableChild(toggle(left, y, columnWidth, "Скалк-зрение",
                 SculkVisionClient.active, value -> SculkVisionClient.setActive(this.client, value)));
         this.addDrawableChild(toggle(left, y + row, columnWidth, "Слепота на солнце",
@@ -51,8 +51,10 @@ public class SculkVisionConfigScreen extends Screen {
         this.addDrawableChild(new IntSlider(left, y + row * 5, columnWidth, 20, "Подсветка эха",
                 1, 10, 1, " с", SculkVisionSettings.echoGlowSeconds,
                 value -> SculkVisionSettings.echoGlowSeconds = value));
+        this.addDrawableChild(toggle(left, y + row * 6, columnWidth, "Волны звука",
+                SculkVisionSettings.sonarEnabled, value -> SculkVisionSettings.sonarEnabled = value));
 
-        // Правая колонка: время способностей и внешний вид.
+        // Правая колонка: время способностей, внешний вид и волны.
         this.addDrawableChild(new IntSlider(right, y, columnWidth, 20, "Эхо: перезарядка",
                 1, 60, 1, " с", SculkVisionSettings.echoCooldownSeconds,
                 value -> SculkVisionSettings.echoCooldownSeconds = value));
@@ -68,6 +70,12 @@ public class SculkVisionConfigScreen extends Screen {
         this.addDrawableChild(new IntSlider(right, y + row * 4, columnWidth, 20, "Прозрачность призрака",
                 10, 100, 5, " %", SculkVisionSettings.ghostAlphaPercent,
                 value -> SculkVisionSettings.ghostAlphaPercent = value));
+        this.addDrawableChild(new IntSlider(right, y + row * 5, columnWidth, 20, "Радиус волн",
+                4, 24, 1, "", SculkVisionSettings.sonarRadius,
+                value -> SculkVisionSettings.sonarRadius = value));
+        this.addDrawableChild(new IntSlider(right, y + row * 6, columnWidth, 20, "Скорость волн",
+                4, 40, 1, " бл/с", SculkVisionSettings.sonarSpeed,
+                value -> SculkVisionSettings.sonarSpeed = value));
 
         int footerY = this.height - 28;
         this.addDrawableChild(ButtonWidget.builder(Text.literal("Сбросить"), button -> {

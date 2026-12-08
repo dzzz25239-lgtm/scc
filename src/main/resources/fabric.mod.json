@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "id": "sculkvision",
   "version": "${version}",
-  "name": "Sculk Vision",
-  "description": "Подсвечивает сквозь стены существ, которые издают звуки. Тихие и крадущиеся невидимы.",
+  "name": "Sculk Vision (тест)",
+  "description": "Тестовая сборка: волны звука расходятся по полу, стенам и потолку и проявляют комнату за стеной. Подсвечивает сквозь стены существ, которые издают звуки. Тихие и крадущиеся невидимы.",
   "environment": "client",
   "entrypoints": {
     "client": ["com.example.sculkvision.SculkVisionClient"]

@@ -42,6 +42,13 @@ public final class SculkVisionSettings {
     /** Прозрачность модели шумящего существа в процентах. */
     public static int ghostAlphaPercent = 50;
 
+    /** Волны звука, проявляющие комнату за стеной. */
+    public static boolean sonarEnabled = true;
+    /** Радиус волны в блоках. */
+    public static int sonarRadius = 14;
+    /** Скорость волны в блоках за секунду. */
+    public static int sonarSpeed = 14;
+
     private SculkVisionSettings() {
     }
 
@@ -81,6 +88,9 @@ public final class SculkVisionSettings {
         outOfBodySeconds = 20;
         outOfBodyCooldownSeconds = 30;
         ghostAlphaPercent = 50;
+        sonarEnabled = true;
+        sonarRadius = 14;
+        sonarSpeed = 14;
     }
 
     private static Path configPath() {
@@ -109,6 +119,9 @@ public final class SculkVisionSettings {
             outOfBodyCooldownSeconds = getInt(pr, "out_of_body_cooldown_seconds",
                     outOfBodyCooldownSeconds, 0, 120);
             ghostAlphaPercent = getInt(pr, "ghost_alpha_percent", ghostAlphaPercent, 10, 100);
+            sonarEnabled = Boolean.parseBoolean(pr.getProperty("sonar_enabled", "true"));
+            sonarRadius = getInt(pr, "sonar_radius", sonarRadius, 4, 24);
+            sonarSpeed = getInt(pr, "sonar_speed", sonarSpeed, 4, 40);
         } catch (Exception ignored) {
         }
     }
@@ -127,6 +140,9 @@ public final class SculkVisionSettings {
             pr.setProperty("out_of_body_seconds", String.valueOf(outOfBodySeconds));
             pr.setProperty("out_of_body_cooldown_seconds", String.valueOf(outOfBodyCooldownSeconds));
             pr.setProperty("ghost_alpha_percent", String.valueOf(ghostAlphaPercent));
+            pr.setProperty("sonar_enabled", String.valueOf(sonarEnabled));
+            pr.setProperty("sonar_radius", String.valueOf(sonarRadius));
+            pr.setProperty("sonar_speed", String.valueOf(sonarSpeed));
             try (OutputStream out = Files.newOutputStream(configPath())) {
                 pr.store(out, "Sculk Vision");
             }

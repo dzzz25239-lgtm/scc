@@ -7,6 +7,7 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gl.PostEffectPass;
@@ -184,7 +185,13 @@ public class SculkVisionClient implements ClientModInitializer {
             addWidget(screen, button);
         });
 
-        HudRenderCallback.EVENT.register((context, tickDelta) -> renderOutOfBodyVignette(context));
+        HudRenderCallback.EVENT.register((context, tickDelta) -> {
+            renderOutOfBodyVignette(context);
+            SonarWaves.render(context);
+        });
+
+        // Матрицы кадра нужны, чтобы спроецировать грани комнаты на экран.
+        WorldRenderEvents.AFTER_TRANSLUCENT.register(SonarWaves::capture);
     }
 
     /** Добавляет виджет в чужой экран: addDrawableChild в 1.20.1 protected. */
@@ -729,9 +736,14 @@ public class SculkVisionClient implements ClientModInitializer {
             }
         }
         mc.player.sendMessage(Text.literal("Эхолокация!"), true);
-    } public static void onSound(ClientWorld world, double x, double y, double z, SoundCategory cat) {
+    }
+
+    public static void onSound(ClientWorld world, double x, double y, double z, SoundCategory cat) {
         if (cat == SoundCategory.BLOCKS) {
-            BlockActions.handle(world, x, y, z, LAST_SOUND);
+            PlayerEntity source = BlockActions.handle(world, x, y, z, LAST_SOUND);
+            if (source != null) {
+                SonarWaves.emit(world, x, y, z);
+            }
             return;
         }
         if (cat != SoundCategory.PLAYERS && cat != SoundCategory.NEUTRAL && cat != SoundCategory.HOSTILE) return;
@@ -750,7 +762,11 @@ public class SculkVisionClient implements ClientModInitializer {
                 best = e;
             }
         }
-        if (best != null) LAST_SOUND.put(best.getId(), System.currentTimeMillis());
+        if (best != null) {
+            LAST_SOUND.put(best.getId(), System.currentTimeMillis());
+            // Волна расходится от источника звука и проявляет комнату за стеной.
+            SonarWaves.emit(world, x, y, z);
+        }
     }
 
     public static boolean shouldGlow(Entity e) {
