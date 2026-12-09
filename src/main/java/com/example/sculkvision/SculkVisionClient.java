@@ -729,6 +729,8 @@ public class SculkVisionClient implements ClientModInitializer {
         echoReadyAt = now + SculkVisionSettings.echoCooldownMs();
         echoVignetteAt = now;
         mc.getSoundManager().play(PositionedSoundInstance.master(SoundEvents.BLOCK_SCULK_SENSOR_CLICKING, 0.8f, 1.0f));
+        // Эхо — тоже звук: от игрока расходится волна и проявляет округу.
+        SonarWaves.emit(mc.world, mc.player.getX(), mc.player.getY(), mc.player.getZ());
 
         double echoRange = SculkVisionSettings.echoRange;
         Box box = mc.player.getBoundingBox().expand(echoRange);
