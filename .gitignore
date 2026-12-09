@@ -1,0 +1,22 @@
+# Gradle
+.gradle/
+build/
+out/
+
+# Fabric Loom
+run/
+remappedSrc/
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Логи и временные файлы
+*.log
