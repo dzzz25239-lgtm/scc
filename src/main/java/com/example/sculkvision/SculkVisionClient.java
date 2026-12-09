@@ -765,7 +765,7 @@ public class SculkVisionClient implements ClientModInitializer {
             }
         }
         // Один залп на нажатие: волны расходятся от каждого найденного существа.
-        points.sort(Comparator.comparingDouble((Vec3d p) -> p.squaredDistanceTo(mc.player)));
+        points.sort(Comparator.comparingDouble((Vec3d p) -> mc.player.squaredDistanceTo(p)));
         SonarWaves.emitBurst(mc.world, points);
         mc.player.sendMessage(Text.literal("Эхолокация!"), true);
     }
