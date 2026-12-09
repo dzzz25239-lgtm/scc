@@ -192,6 +192,8 @@ public class SculkVisionClient implements ClientModInitializer {
 
         // Матрицы кадра нужны, чтобы спроецировать грани комнаты на экран.
         WorldRenderEvents.AFTER_TRANSLUCENT.register(SonarWaves::capture);
+        // Запасной хук: AFTER_TRANSLUCENT не срабатывает, если кадр без частиц.
+        WorldRenderEvents.LAST.register(SonarWaves::capture);
     }
 
     /** Добавляет виджет в чужой экран: addDrawableChild в 1.20.1 protected. */
