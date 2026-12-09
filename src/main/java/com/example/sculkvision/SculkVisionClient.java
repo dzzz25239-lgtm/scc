@@ -37,7 +37,10 @@ import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 import org.lwjgl.glfw.GLFW;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 public class SculkVisionClient implements ClientModInitializer {
@@ -754,11 +757,16 @@ public class SculkVisionClient implements ClientModInitializer {
 
         double echoRange = SculkVisionSettings.echoRange;
         Box box = mc.player.getBoundingBox().expand(echoRange);
+        List<Vec3d> points = new ArrayList<>();
         for (LivingEntity e : mc.world.getEntitiesByClass(LivingEntity.class, box, en -> en != mc.player)) {
             if (e.squaredDistanceTo(mc.player) <= echoRange * echoRange) {
                 ECHO.put(e.getId(), now);
+                points.add(e.getPos().add(0.0, 0.1, 0.0));
             }
         }
+        // Один залп на нажатие: волны расходятся от каждого найденного существа.
+        points.sort(Comparator.comparingDouble((Vec3d p) -> p.squaredDistanceTo(mc.player)));
+        SonarWaves.emitBurst(mc.world, points);
         mc.player.sendMessage(Text.literal("Эхолокация!"), true);
     }
 

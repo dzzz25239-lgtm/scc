@@ -41,12 +41,14 @@ public final class SonarWaves {
     /** Минимальный интервал между волнами, чтобы шаги не спамили. */
     private static final long MIN_EMIT_MS = 180L;
     /** Сколько волн может существовать одновременно. */
-    private static final int MAX_WAVES = 3;
+    private static final int MAX_WAVES = 6;
+    /** Сколько волн от существ добавляет один залп эха. */
+    private static final int MAX_BURST = 4;
     /** Ограничение обхода: защита от лагов в открытом поле. */
     private static final int MAX_CELLS = 6000;
     private static final int MAX_FACES = 3000;
     /** Сколько граней максимум рисуем за кадр. */
-    private static final int MAX_DRAWN = 900;
+    private static final int MAX_DRAWN = 1600;
     /** Кэш обхода: шаги подряд идут из почти одной точки. */
     private static final long CACHE_MS = 1000L;
     private static final double CACHE_RADIUS_SQ = 16.0;
@@ -97,7 +99,9 @@ public final class SonarWaves {
 
     private static long lastEmitMs = 0L;
     private static ClientWorld lastWorld = null;
-    private static Cache cache = null;
+    /** Небольшой кэш обходов: существа рядом делят один и тот же обход. */
+    private static final Cache[] CACHES = new Cache[8];
+    private static int cacheIndex = 0;
     private static Matrix4f viewProjection = null;
     /** Позиция камеры того кадра, для которого снята матрица. */
     private static double camX = 0.0;
@@ -134,25 +138,50 @@ public final class SonarWaves {
             return;
         }
         lastEmitMs = now;
+        spawnWave(world, x, y, z, now);
+    }
 
+    /**
+     * Разовый залп волн от существ, найденных эхом. Вызывается ровно один раз
+     * на нажатие R — волны расходятся и гаснут, повторных испусканий нет.
+     */
+    public static void emitBurst(ClientWorld world, List<Vec3d> points) {
+        if (!SculkVisionSettings.sonarEnabled || world == null || points.isEmpty()) {
+            return;
+        }
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc.player == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        lastEmitMs = now;
+        int made = 0;
+        for (Vec3d p : points) {
+            if (made >= MAX_BURST) {
+                break;
+            }
+            if (mc.player.squaredDistanceTo(p) > SculkVisionClient.RANGE * SculkVisionClient.RANGE) {
+                continue;
+            }
+            if (spawnWave(world, p.x, p.y, p.z, now)) {
+                made++;
+            }
+        }
+    }
+
+    /** Создать одну волну из точки: обход (или кэш) плюс запись в список активных. */
+    private static boolean spawnWave(ClientWorld world, double x, double y, double z, long now) {
         if (world != lastWorld) {
             WAVES.clear();
-            cache = null;
+            Arrays.fill(CACHES, null);
+            cacheIndex = 0;
             viewProjection = null;
             lastWorld = world;
         }
 
-        FaceSet faces;
-        if (cache != null && now - cache.timeMs <= CACHE_MS
-                && squared(cache.x - x, cache.y - y, cache.z - z) <= CACHE_RADIUS_SQ) {
-            // Шаги подряд звучат из почти одной точки — не пересчитываем комнату.
-            faces = cache.faces;
-        } else {
-            faces = build(world, x, y, z);
-            if (faces == null || faces.size == 0) {
-                return;
-            }
-            cache = new Cache(x, y, z, now, faces);
+        FaceSet faces = facesFor(world, x, y, z, now);
+        if (faces == null || faces.size == 0) {
+            return false;
         }
 
         float speed = MathHelper.clamp(SculkVisionSettings.sonarSpeed, 4, 40);
@@ -160,6 +189,25 @@ public final class SonarWaves {
             WAVES.remove(0);
         }
         WAVES.add(new Wave(now, faces, speed));
+        return true;
+    }
+
+    /** Готовый обход комнаты: берём из кэша, если точка почти та же. */
+    private static FaceSet facesFor(ClientWorld world, double x, double y, double z, long now) {
+        for (Cache c : CACHES) {
+            if (c != null && now - c.timeMs <= CACHE_MS
+                    && squared(c.x - x, c.y - y, c.z - z) <= CACHE_RADIUS_SQ) {
+                // Шаги подряд звучат из почти одной точки — не пересчитываем комнату.
+                return c.faces;
+            }
+        }
+        FaceSet faces = build(world, x, y, z);
+        if (faces == null || faces.size == 0) {
+            return null;
+        }
+        CACHES[cacheIndex] = new Cache(x, y, z, now, faces);
+        cacheIndex = (cacheIndex + 1) % CACHES.length;
+        return faces;
     }
 
     /**
@@ -221,19 +269,16 @@ public final class SonarWaves {
 
         // 4 внешних угла + 4 внутренних (x, y подряд).
         float[] points = new float[16];
-        int drawn = 0;
-        boolean limitReached = false;
+        // Делим лимит между волнами, иначе первая съест весь бюджет.
+        int perWave = Math.max(150, MAX_DRAWN / Math.max(1, WAVES.size()));
 
         for (int w = WAVES.size() - 1; w >= 0; w--) {
-            if (limitReached) {
-                break;
-            }
             Wave wave = WAVES.get(w);
             float elapsed = now - wave.startMs;
             FaceSet faces = wave.faces;
+            int drawnThisWave = 0;
             for (int i = 0; i < faces.size; i++) {
-                if (drawn >= MAX_DRAWN) {
-                    limitReached = true;
+                if (drawnThisWave >= perWave) {
                     break;
                 }
                 float arrival = faces.dist[i] / wave.speed * 1000.0f;
@@ -252,7 +297,7 @@ public final class SonarWaves {
                     continue;
                 }
                 drawFace(buffer, gui, points, alpha);
-                drawn++;
+                drawnThisWave++;
             }
         }
         consumers.draw();
