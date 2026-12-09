@@ -48,6 +48,9 @@ public class SculkVisionClient implements ClientModInitializer {
     /** Длительность появления и затухания виньетки эхолокации. */
     public static final long ECHO_VIGNETTE_FADE_MS = 450;
 
+    /** Как часто активный сонар сам испускает волну от игрока. */
+    public static final long SONAR_PING_MS = 1500;
+
     /** За сколько миллисекунд в тени глаза полностью восстанавливаются. */
     public static final long SUN_RECOVERY_MS = 2000;
     /**
@@ -91,6 +94,12 @@ public class SculkVisionClient implements ClientModInitializer {
     private static KeyBinding menuKey;
     private static long echoReadyAt = 0;
     private static long echoVignetteAt = 0;
+    /** Способность «Сонар»: до какого момента она работает. */
+    private static long sonarActiveUntil = 0;
+    /** Когда сонар снова будет готов (отсчитывается от конца работы). */
+    private static long sonarReadyAt = 0;
+    /** Следующий автоматический «пинг» во время сонара. */
+    private static long sonarNextPingAt = 0;
     private static Entity lastCamera = null;
 
     private static boolean outOfBody = false;
@@ -157,7 +166,12 @@ public class SculkVisionClient implements ClientModInitializer {
                 }
             }
             while (echoKey.wasPressed()) {
-                doEcho(mc);
+                // Shift+R — способность «Сонар», обычный R — эхолокация.
+                if (Screen.hasShiftDown()) {
+                    activateSonar(mc);
+                } else {
+                    doEcho(mc);
+                }
             }
             while (bodyKey.wasPressed()) {
                 toggleOutOfBody(mc);
@@ -169,6 +183,7 @@ public class SculkVisionClient implements ClientModInitializer {
             }
             tickOutOfBody(mc);
             tickSunlight(mc);
+            tickSonar(mc);
             applyBlindnessShader(mc);
         });
 
@@ -187,6 +202,7 @@ public class SculkVisionClient implements ClientModInitializer {
 
         HudRenderCallback.EVENT.register((context, tickDelta) -> {
             renderOutOfBodyVignette(context);
+            renderSonarIndicator(context);
             SonarWaves.render(context);
         });
 
@@ -720,6 +736,10 @@ public class SculkVisionClient implements ClientModInitializer {
 
     private static void doEcho(MinecraftClient mc) {
         if (mc.player == null || mc.world == null) return;
+        if (isSonarActive()) {
+            mc.player.sendMessage(Text.literal("Эхо недоступно во время сонара"), true);
+            return;
+        }
         long now = System.currentTimeMillis();
         if (now < echoReadyAt) {
             long left = (echoReadyAt - now + 999) / 1000;
@@ -730,7 +750,7 @@ public class SculkVisionClient implements ClientModInitializer {
         echoVignetteAt = now;
         mc.getSoundManager().play(PositionedSoundInstance.master(SoundEvents.BLOCK_SCULK_SENSOR_CLICKING, 0.8f, 1.0f));
         // Эхо — тоже звук: от игрока расходится волна и проявляет округу.
-        SonarWaves.emit(mc.world, mc.player.getX(), mc.player.getY(), mc.player.getZ());
+        SonarWaves.emit(mc.world, mc.player.getX(), mc.player.getY(), mc.player.getZ(), true);
 
         double echoRange = SculkVisionSettings.echoRange;
         Box box = mc.player.getBoundingBox().expand(echoRange);
@@ -742,11 +762,86 @@ public class SculkVisionClient implements ClientModInitializer {
         mc.player.sendMessage(Text.literal("Эхолокация!"), true);
     }
 
+    /** Идёт ли сейчас способность «Сонар». */
+    public static boolean isSonarActive() {
+        return SculkVisionSettings.sonarEnabled && System.currentTimeMillis() < sonarActiveUntil;
+    }
+
+    /** Shift+R: включить сонар, если он готов. */
+    private static void activateSonar(MinecraftClient mc) {
+        if (mc.player == null || mc.world == null) return;
+        if (!SculkVisionSettings.sonarEnabled) {
+            mc.player.sendMessage(Text.literal("Волны звука выключены в настройках"), true);
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now < sonarActiveUntil) {
+            long left = (sonarActiveUntil - now + 999) / 1000;
+            mc.player.sendMessage(Text.literal("Сонар уже работает: " + left + " с"), true);
+            return;
+        }
+        if (now < sonarReadyAt) {
+            long left = (sonarReadyAt - now + 999) / 1000;
+            mc.player.sendMessage(Text.literal("Сонар: перезарядка " + left + " с"), true);
+            return;
+        }
+        sonarActiveUntil = now + SculkVisionSettings.sonarDurationMs();
+        // Перезарядка начинается после окончания работы способности.
+        sonarReadyAt = sonarActiveUntil + SculkVisionSettings.sonarCooldownMs();
+        sonarNextPingAt = now + SONAR_PING_MS;
+        mc.getSoundManager().play(PositionedSoundInstance.master(
+                SoundEvents.BLOCK_SCULK_SENSOR_CLICKING, 0.7f, 0.55f));
+        SonarWaves.emit(mc.world, mc.player.getX(), mc.player.getY() + 0.1, mc.player.getZ(), true);
+        mc.player.sendMessage(Text.literal("Сонар включён на "
+                + SculkVisionSettings.sonarDurationSeconds + " с"), true);
+    }
+
+    /** Пока сонар активен, он сам «пингует» игрока, даже если вокруг тихо. */
+    private static void tickSonar(MinecraftClient mc) {
+        if (mc.player == null || mc.world == null) {
+            sonarActiveUntil = 0;
+            sonarReadyAt = 0;
+            sonarNextPingAt = 0;
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now >= sonarActiveUntil || now < sonarNextPingAt) {
+            return;
+        }
+        sonarNextPingAt = now + SONAR_PING_MS;
+        SonarWaves.emit(mc.world, mc.player.getX(), mc.player.getY() + 0.1, mc.player.getZ(), true);
+    }
+
+    /** Цифры у хотбара: остаток работы сонара или его перезарядка. */
+    private static void renderSonarIndicator(DrawContext context) {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc.player == null || mc.options.hudHidden) return;
+        long now = System.currentTimeMillis();
+        String text;
+        int color;
+        if (now < sonarActiveUntil) {
+            long left = (sonarActiveUntil - now + 999) / 1000;
+            text = "СОНАР " + left + " с";
+            color = 0xFF5DE8D0;
+        } else if (SculkVisionSettings.sonarEnabled && now < sonarReadyAt) {
+            long left = (sonarReadyAt - now + 999) / 1000;
+            text = "СОНАР " + left + " с";
+            color = 0xFF9A9A9A;
+        } else {
+            return;
+        }
+        int width = mc.getWindow().getScaledWidth();
+        int height = mc.getWindow().getScaledHeight();
+        int x = Math.min(width / 2 + 96, width - mc.textRenderer.getWidth(text) - 2);
+        int y = height - 16;
+        context.drawTextWithShadow(mc.textRenderer, Text.literal(text), x, y, color);
+    }
+
     public static void onSound(ClientWorld world, double x, double y, double z, SoundCategory cat) {
         if (cat == SoundCategory.BLOCKS) {
             PlayerEntity source = BlockActions.handle(world, x, y, z, LAST_SOUND);
             if (source != null) {
-                SonarWaves.emit(world, x, y, z);
+                SonarWaves.emit(world, x, y, z, false);
             }
             return;
         }
@@ -769,7 +864,7 @@ public class SculkVisionClient implements ClientModInitializer {
         if (best != null) {
             LAST_SOUND.put(best.getId(), System.currentTimeMillis());
             // Волна расходится от источника звука и проявляет комнату за стеной.
-            SonarWaves.emit(world, x, y, z);
+            SonarWaves.emit(world, x, y, z, false);
         }
     }
 

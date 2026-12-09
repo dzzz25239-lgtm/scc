@@ -48,6 +48,10 @@ public final class SculkVisionSettings {
     public static int sonarRadius = 14;
     /** Скорость волны в блоках за секунду. */
     public static int sonarSpeed = 14;
+    /** Сколько секунд работает способность «Сонар» (Shift+R). */
+    public static int sonarDurationSeconds = 15;
+    /** Перезарядка способности «Сонар» после окончания, секунд. */
+    public static int sonarCooldownSeconds = 45;
 
     private SculkVisionSettings() {
     }
@@ -62,6 +66,14 @@ public final class SculkVisionSettings {
 
     public static long echoGlowMs() {
         return echoGlowSeconds * 1000L;
+    }
+
+    public static long sonarDurationMs() {
+        return sonarDurationSeconds * 1000L;
+    }
+
+    public static long sonarCooldownMs() {
+        return sonarCooldownSeconds * 1000L;
     }
 
     public static long outOfBodyMs() {
@@ -91,6 +103,8 @@ public final class SculkVisionSettings {
         sonarEnabled = true;
         sonarRadius = 14;
         sonarSpeed = 14;
+        sonarDurationSeconds = 15;
+        sonarCooldownSeconds = 45;
     }
 
     private static Path configPath() {
@@ -122,6 +136,8 @@ public final class SculkVisionSettings {
             sonarEnabled = Boolean.parseBoolean(pr.getProperty("sonar_enabled", "true"));
             sonarRadius = getInt(pr, "sonar_radius", sonarRadius, 4, 24);
             sonarSpeed = getInt(pr, "sonar_speed", sonarSpeed, 4, 40);
+            sonarDurationSeconds = getInt(pr, "sonar_duration_seconds", sonarDurationSeconds, 5, 60);
+            sonarCooldownSeconds = getInt(pr, "sonar_cooldown_seconds", sonarCooldownSeconds, 0, 180);
         } catch (Exception ignored) {
         }
     }
@@ -143,6 +159,8 @@ public final class SculkVisionSettings {
             pr.setProperty("sonar_enabled", String.valueOf(sonarEnabled));
             pr.setProperty("sonar_radius", String.valueOf(sonarRadius));
             pr.setProperty("sonar_speed", String.valueOf(sonarSpeed));
+            pr.setProperty("sonar_duration_seconds", String.valueOf(sonarDurationSeconds));
+            pr.setProperty("sonar_cooldown_seconds", String.valueOf(sonarCooldownSeconds));
             try (OutputStream out = Files.newOutputStream(configPath())) {
                 pr.store(out, "Sculk Vision");
             }

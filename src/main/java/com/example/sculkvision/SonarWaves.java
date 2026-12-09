@@ -107,9 +107,18 @@ public final class SonarWaves {
     private SonarWaves() {
     }
 
-    /** Запустить волну от точки, где прозвучал звук. */
-    public static void emit(ClientWorld world, double x, double y, double z) {
+    /**
+     * Запустить волну от точки, где прозвучал звук.
+     *
+     * @param force {@code true} — разовый «пинг» (эхо или запуск способности),
+     *              который работает и без активного сонара.
+     */
+    public static void emit(ClientWorld world, double x, double y, double z, boolean force) {
         if (!SculkVisionSettings.sonarEnabled || world == null) {
+            return;
+        }
+        // Обычные звуки проявляют округу только во время способности «Сонар».
+        if (!force && !SculkVisionClient.isSonarActive()) {
             return;
         }
         MinecraftClient mc = MinecraftClient.getInstance();
