@@ -11,6 +11,7 @@ import net.minecraft.client.world.ClientWorld;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.Vec3d;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 
@@ -36,18 +37,18 @@ import java.util.Set;
  */
 public final class SonarWaves {
     /** Сколько миллисекунд подсвечивается уже достигнутая поверхность. */
-    private static final long FADE_MS = 320L;
+    private static final long FADE_MS = 400L;
     /** Минимальный интервал между волнами, чтобы шаги не спамили. */
     private static final long MIN_EMIT_MS = 180L;
     /** Сколько волн может существовать одновременно. */
     private static final int MAX_WAVES = 3;
     /** Ограничение обхода: защита от лагов в открытом поле. */
-    private static final int MAX_CELLS = 12000;
-    private static final int MAX_FACES = 6000;
+    private static final int MAX_CELLS = 6000;
+    private static final int MAX_FACES = 3000;
     /** Сколько граней максимум рисуем за кадр. */
     private static final int MAX_DRAWN = 900;
     /** Кэш обхода: шаги подряд идут из почти одной точки. */
-    private static final long CACHE_MS = 900L;
+    private static final long CACHE_MS = 1000L;
     private static final double CACHE_RADIUS_SQ = 16.0;
     /** Насколько выносим грань из блока, чтобы она не мерцала. */
     private static final double FACE_EPS = 0.004;
@@ -98,6 +99,10 @@ public final class SonarWaves {
     private static ClientWorld lastWorld = null;
     private static Cache cache = null;
     private static Matrix4f viewProjection = null;
+    /** Позиция камеры того кадра, для которого снята матрица. */
+    private static double camX = 0.0;
+    private static double camY = 0.0;
+    private static double camZ = 0.0;
 
     private SonarWaves() {
     }
@@ -148,19 +153,29 @@ public final class SonarWaves {
         WAVES.add(new Wave(now, faces, speed));
     }
 
-    /** Запомнить матрицы кадра: по ним грани проецируются на экран. */
+    /**
+     * Запомнить матрицы кадра: по ним грани проецируются на экран.
+     *
+     * <p>Важно: на этом этапе в стеке матриц уже лежит только поворот камеры,
+     * а сдвиг мира не применён. Поэтому вершины нужно подавать относительно
+     * камеры — ровно так же, как это делает ванильный рендер и тестмод Fabric.
+     */
     public static void capture(WorldRenderContext context) {
         if (WAVES.isEmpty()) {
             return;
         }
         Matrix4f projection = context.projectionMatrix();
-        if (projection == null) {
+        if (projection == null || context.matrixStack() == null || context.camera() == null) {
             return;
         }
         Matrix4f view = context.matrixStack().peek().getPositionMatrix();
         Matrix4f result = new Matrix4f(projection);
         result.mul(view);
         viewProjection = result;
+        Vec3d pos = context.camera().getPos();
+        camX = pos.x;
+        camY = pos.y;
+        camZ = pos.z;
     }
 
     /** Нарисовать активные волны поверх кадра. */
@@ -200,10 +215,11 @@ public final class SonarWaves {
         int drawn = 0;
         boolean limitReached = false;
 
-        for (Wave wave : WAVES) {
+        for (int w = WAVES.size() - 1; w >= 0; w--) {
             if (limitReached) {
                 break;
             }
+            Wave wave = WAVES.get(w);
             float elapsed = now - wave.startMs;
             FaceSet faces = wave.faces;
             for (int i = 0; i < faces.size; i++) {
@@ -307,7 +323,7 @@ public final class SonarWaves {
                 } else if (d2 <= radiusSq) {
                     long key = packCell(ndx, ndy, ndz);
                     if (visited.add(key)) {
-                        queue.add(packEntry(ndx, ndy, ndz, dist + 1));
+                        queue.add(packEntry(ndx, ndy, ndz, Math.min(dist + 1, 63)));
                     }
                 }
             }
@@ -359,13 +375,20 @@ public final class SonarWaves {
     }
 
     private static boolean project(double x, double y, double z, int width, int height, float[] out, int point) {
-        PROJECTED.set((float) x, (float) y, (float) z, 1.0f).mul(viewProjection);
+        // Мир подаётся относительно камеры: в матрице кадра только поворот.
+        PROJECTED.set((float) (x - camX), (float) (y - camY), (float) (z - camZ), 1.0f).mul(viewProjection);
         if (PROJECTED.w <= 0.0001f) {
             return false;
         }
         float inv = 1.0f / PROJECTED.w;
-        out[point * 2] = (PROJECTED.x * inv * 0.5f + 0.5f) * width;
-        out[point * 2 + 1] = (0.5f - PROJECTED.y * inv * 0.5f) * height;
+        float sx = (PROJECTED.x * inv * 0.5f + 0.5f) * width;
+        float sy = (0.5f - PROJECTED.y * inv * 0.5f) * height;
+        // Точка почти вплотную к камере даёт гигантские координаты — не рисуем.
+        if (!Float.isFinite(sx) || !Float.isFinite(sy) || Math.abs(sx) > 20000.0f || Math.abs(sy) > 20000.0f) {
+            return false;
+        }
+        out[point * 2] = sx;
+        out[point * 2 + 1] = sy;
         return true;
     }
 
