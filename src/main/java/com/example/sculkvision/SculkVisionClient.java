@@ -40,8 +40,10 @@ import org.lwjgl.glfw.GLFW;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public class SculkVisionClient implements ClientModInitializer {
     public static final double RANGE = 40;
@@ -136,6 +138,10 @@ public class SculkVisionClient implements ClientModInitializer {
 
     private static final Map<Integer, Long> LAST_SOUND = new HashMap<>();
     private static final Map<Integer, Long> ECHO = new HashMap<>();
+    /** Прошлые позиции существ: по ним ловим шаги и прыжки без звуковых пакетов. */
+    private static final Map<Integer, Vec3d> LAST_POS = new HashMap<>();
+    private static final Map<Integer, Boolean> LAST_ON_GROUND = new HashMap<>();
+    private static ClientWorld lastNoiseWorld = null;
 
     private static PlayerEntity sunPlayer = null;
     private static long sunExposureMs = 0;
@@ -187,6 +193,7 @@ public class SculkVisionClient implements ClientModInitializer {
             tickOutOfBody(mc);
             tickSunlight(mc);
             tickSonar(mc);
+            tickEntityNoise(mc);
             applyBlindnessShader(mc);
         });
 
@@ -370,9 +377,9 @@ public class SculkVisionClient implements ClientModInitializer {
         SculkVisionSettings.save();
     }
 
-    /** Прозрачность модели шумящего существа (0..1). */
-    public static float ghostAlpha() {
-        return SculkVisionSettings.ghostAlpha();
+    /** Прозрачность модели шумящего существа (0..1), затухает вместе с подсветкой. */
+    public static float ghostAlpha(LivingEntity e) {
+        return SculkVisionSettings.ghostAlpha() * glowStrength(e);
     }
 
     /** Передаёт силу слепоты в шейдер: чем сильнее слепота, тем глуше картинка. */
@@ -820,6 +827,73 @@ public class SculkVisionClient implements ClientModInitializer {
         SonarWaves.emit(mc.world, mc.player.getX(), mc.player.getY() + 0.1, mc.player.getZ(), true);
     }
 
+    /**
+     * Клиентское «слышание» движения: шаги чужих игроков и прыжки существ.
+     * Считается по дельте позиции, поэтому не зависит от того, дошёл ли звук с сервера.
+     */
+    private static void tickEntityNoise(MinecraftClient mc) {
+        if (mc.player == null || mc.world == null) {
+            clearNoiseTracks();
+            return;
+        }
+        if (mc.world != lastNoiseWorld) {
+            clearNoiseTracks();
+            lastNoiseWorld = mc.world;
+        }
+        // Новые источники шума нужны только когда скалк-чувство включено.
+        if (!active && !isSonarActive()) {
+            clearNoiseTracks();
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+        Box area = mc.player.getBoundingBox().expand(RANGE);
+        Set<Integer> seen = new HashSet<>();
+        for (LivingEntity e : mc.world.getEntitiesByClass(LivingEntity.class, area,
+                en -> en != mc.player && en.isAlive())) {
+            int id = e.getId();
+            seen.add(id);
+            Vec3d pos = e.getPos();
+            Vec3d prev = LAST_POS.put(id, pos);
+            boolean onGround = e.isOnGround();
+            Boolean wasOnGround = LAST_ON_GROUND.put(id, onGround);
+            if (prev == null) {
+                continue;
+            }
+
+            double dx = pos.x - prev.x;
+            double dy = pos.y - prev.y;
+            double dz = pos.z - prev.z;
+            boolean noisy = false;
+
+            if (e instanceof PlayerEntity && !e.isSneaking()) {
+                double horizontal = Math.sqrt(dx * dx + dz * dz);
+                // Обычный шаг или бег. Телепорты и рывки шагами не считаем.
+                if (horizontal > 0.045 && horizontal < 1.5) {
+                    noisy = true;
+                }
+            }
+            // Прыжок: только что оторвались от земли и движемся вверх.
+            if (!noisy && !onGround && Boolean.TRUE.equals(wasOnGround)
+                    && dy > 0.12 && dy < 1.6) {
+                noisy = true;
+            }
+
+            if (noisy) {
+                LAST_SOUND.put(id, now);
+                SonarWaves.emit(mc.world, pos.x, pos.y, pos.z, false);
+            }
+        }
+        LAST_POS.keySet().retainAll(seen);
+        LAST_ON_GROUND.keySet().retainAll(seen);
+    }
+
+    private static void clearNoiseTracks() {
+        LAST_POS.clear();
+        LAST_ON_GROUND.clear();
+        lastNoiseWorld = null;
+    }
+
     /** Цифры у хотбара: остаток работы сонара или его перезарядка. */
     private static void renderSonarIndicator(DrawContext context) {
         MinecraftClient mc = MinecraftClient.getInstance();
@@ -876,24 +950,50 @@ public class SculkVisionClient implements ClientModInitializer {
         }
     }
 
-    public static boolean shouldGlow(Entity e) {
-        if (outOfBody && e == MinecraftClient.getInstance().player) return true;
-        if (!e.isAlive()) return false;
+    /**
+     * Сила подсветки от 0 до 1: сразу после шума — 1, затем плавно гаснет.
+     * Возвращает 0, если существо сейчас не шумит.
+     */
+    public static float glowStrength(Entity e) {
+        if (outOfBody && e == MinecraftClient.getInstance().player) return 1.0f;
+        if (!e.isAlive()) return 0.0f;
+        float strength = 0.0f;
         long now = System.currentTimeMillis();
 
+        // Эхо держится дольше и гаснет только в самом конце.
         Long echo = ECHO.get(e.getId());
         if (echo != null) {
-            if (now - echo <= SculkVisionSettings.echoGlowMs()) return true;
-            ECHO.remove(e.getId());
+            long total = SculkVisionSettings.echoGlowMs();
+            long age = now - echo;
+            if (total <= 0 || age > total) {
+                ECHO.remove(e.getId());
+            } else {
+                long fade = Math.min(SculkVisionSettings.glowMs, total);
+                if (fade <= 0 || age <= total - fade) {
+                    strength = 1.0f;
+                } else {
+                    strength = MathHelper.clamp((total - age) / (float) fade, 0.0f, 1.0f);
+                }
+            }
         }
 
         Long t = LAST_SOUND.get(e.getId());
-        if (t == null) return false;
-        if (now - t > SculkVisionSettings.glowMs) {
-            LAST_SOUND.remove(e.getId());
-            return false;
+        if (t != null) {
+            long glow = SculkVisionSettings.glowMs;
+            long age = now - t;
+            if (glow <= 0 || age > glow) {
+                LAST_SOUND.remove(e.getId());
+            } else if (!e.isSneaking()) {
+                strength = Math.max(strength,
+                        MathHelper.clamp(1.0f - age / (float) glow, 0.0f, 1.0f));
+            }
         }
-        return !e.isSneaking();
+        return strength;
+    }
+
+    public static boolean shouldGlow(Entity e) {
+        // 2% — уже практически не видно, контур можно гасить.
+        return glowStrength(e) > 0.02f;
     }
 
     /** Показывать ли бирку: подсвеченные игроки и существа с именем. */

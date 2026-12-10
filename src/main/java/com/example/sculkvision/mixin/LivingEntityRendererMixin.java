@@ -36,7 +36,7 @@ public class LivingEntityRendererMixin {
         LivingEntity entity = sculkvision$rendering;
         if (entity != null && SculkVisionClient.ghostEntity(entity)) {
             // Шумная сущность: делаем модель заметно полупрозрачной, а не только контуром.
-            return SculkVisionClient.ghostAlpha();
+            return SculkVisionClient.ghostAlpha(entity);
         }
         return alpha;
     }
