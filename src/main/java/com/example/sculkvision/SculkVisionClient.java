@@ -18,6 +18,7 @@ import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.option.Perspective;
+import net.minecraft.client.render.WorldRenderer;
 import net.minecraft.client.sound.PositionedSoundInstance;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.client.world.ClientWorld;
@@ -144,6 +145,8 @@ public class SculkVisionClient implements ClientModInitializer {
     private static ClientWorld lastNoiseWorld = null;
     /** Сущность, для которой ваниль прямо сейчас запрашивает цвет контура. */
     private static Entity outlineEntity = null;
+    /** Контур, который нужно нарисовать уже после шейдера. */
+    private static WorldRenderer deferredOutlines = null;
 
     private static PlayerEntity sunPlayer = null;
     private static long sunExposureMs = 0;
@@ -957,20 +960,59 @@ public class SculkVisionClient implements ClientModInitializer {
         outlineEntity = e;
     }
 
+    /** Нужно ли придержать ванильный контур до конца нашего шейдера. */
+    public static boolean shouldDeferEntityOutlines() {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        return active && mc.gameRenderer != null && mc.gameRenderer.getPostProcessor() != null;
+    }
+
+    public static void deferEntityOutlines(WorldRenderer renderer) {
+        deferredOutlines = renderer;
+    }
+
+    /** Нарисовать контур поверх уже обработанной шейдером картинки. */
+    public static void drawDeferredEntityOutlines() {
+        WorldRenderer renderer = deferredOutlines;
+        deferredOutlines = null;
+        if (renderer == null) {
+            return;
+        }
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc.getFramebuffer() != null) {
+            mc.getFramebuffer().beginWrite(false);
+        }
+        renderer.drawEntityOutlinesFramebuffer();
+    }
+
     /**
      * Альфа ванильного контура: 255, пока подсветка полная, и плавно к нулю
      * вместе с затуханием. Чужой контур (например, от зелья) не трогаем.
      */
     public static int outlineAlpha(int alpha) {
         Entity e = outlineEntity;
-        if (e == null || !e.isAlive()) {
-            return alpha;
+        float result = alpha;
+        // Пока шейдер включён, контур рисуется после него и не глохнет от слепоты сам.
+        if (active) {
+            result *= blindnessOutlineFactor();
         }
-        float strength = glowStrength(e);
-        if (strength <= 0.0f || strength >= 1.0f) {
-            return alpha;
+        if (e != null && e.isAlive()) {
+            float strength = glowStrength(e);
+            if (strength > 0.0f && strength < 1.0f) {
+                result *= strength;
+            }
         }
-        return Math.round(alpha * strength);
+        return Math.round(result);
+    }
+
+    /** Та же потеря яркости, что шейдер применяет к контурам при слепоте. */
+    private static float blindnessOutlineFactor() {
+        if (sunBlindness == null) {
+            return 1.0f;
+        }
+        int strength = MathHelper.clamp(SculkVisionSettings.blindnessStrength,
+                SculkVisionSettings.MIN_BLINDNESS, SculkVisionSettings.MAX_BLINDNESS);
+        float value = (strength - 1) / (float) (SculkVisionSettings.MAX_BLINDNESS - 1);
+        return 1.0f - value * 0.70f;
     }
 
     /**
