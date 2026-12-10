@@ -2,7 +2,7 @@
   "required": true,
   "package": "com.example.sculkvision.mixin",
   "compatibilityLevel": "JAVA_17",
-  "client": ["ClientWorldMixin", "EntityMixin", "EntityInvisibleMixin", "LivingEntityRendererMixin", "EntityLabelMixin", "GameRendererAccessor", "PostEffectProcessorAccessor", "ScreenAccessor", "CameraMixin", "ClientPlayerEntityMixin"],
+  "client": ["ClientWorldMixin", "EntityMixin", "EntityInvisibleMixin", "LivingEntityRendererMixin", "EntityLabelMixin", "GameRendererAccessor", "PostEffectProcessorAccessor", "ScreenAccessor", "CameraMixin", "ClientPlayerEntityMixin", "OutlineVertexConsumerProviderMixin"],
   "injectors": {
     "defaultRequire": 1
   }

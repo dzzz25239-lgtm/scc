@@ -26,8 +26,12 @@ public class EntityMixin {
     @Inject(method = "getTeamColorValue", at = @At("HEAD"), cancellable = true)
     private void sculkvision$color(CallbackInfoReturnable<Integer> cir) {
         Entity self = (Entity) (Object) this;
-        if (self.getWorld().isClient && SculkVisionClient.shouldGlow(self)) {
-            cir.setReturnValue(SculkVisionClient.colorFor(self));
+        if (self.getWorld().isClient) {
+            // Контур рисуется сразу после запроса цвета — запоминаем, чей он.
+            SculkVisionClient.noteOutlineEntity(self);
+            if (SculkVisionClient.shouldGlow(self)) {
+                cir.setReturnValue(SculkVisionClient.colorFor(self));
+            }
         }
     }
 }

@@ -142,6 +142,8 @@ public class SculkVisionClient implements ClientModInitializer {
     private static final Map<Integer, Vec3d> LAST_POS = new HashMap<>();
     private static final Map<Integer, Boolean> LAST_ON_GROUND = new HashMap<>();
     private static ClientWorld lastNoiseWorld = null;
+    /** Сущность, для которой ваниль прямо сейчас запрашивает цвет контура. */
+    private static Entity outlineEntity = null;
 
     private static PlayerEntity sunPlayer = null;
     private static long sunExposureMs = 0;
@@ -948,6 +950,27 @@ public class SculkVisionClient implements ClientModInitializer {
             // Волна расходится от источника звука и проявляет комнату за стеной.
             SonarWaves.emit(world, x, y, z, false);
         }
+    }
+
+    /** Запомнить сущность, для которой рисуется контур (вызывается из EntityMixin). */
+    public static void noteOutlineEntity(Entity e) {
+        outlineEntity = e;
+    }
+
+    /**
+     * Альфа ванильного контура: 255, пока подсветка полная, и плавно к нулю
+     * вместе с затуханием. Чужой контур (например, от зелья) не трогаем.
+     */
+    public static int outlineAlpha(int alpha) {
+        Entity e = outlineEntity;
+        if (e == null || !e.isAlive()) {
+            return alpha;
+        }
+        float strength = glowStrength(e);
+        if (strength <= 0.0f || strength >= 1.0f) {
+            return alpha;
+        }
+        return Math.round(alpha * strength);
     }
 
     /**
